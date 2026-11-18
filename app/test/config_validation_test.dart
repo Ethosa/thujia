@@ -7,6 +7,8 @@
 // Without the *_BIN env vars the test still builds every config (catches
 // throws) but skips the external check. SUB_FILE adds a real subscription
 // (raw/base64/Clash) on top of the built-in links; it is never committed.
+// SINGBOX_SKIP=naive,... skips protocols the sing-box binary cannot load
+// (CI has no libcronet for naive).
 import 'dart:convert';
 import 'dart:io';
 
@@ -100,6 +102,11 @@ void main() {
   final singbox = Platform.environment['SINGBOX_BIN'] ?? '';
   final xray = Platform.environment['XRAY_BIN'] ?? '';
   final mihomo = Platform.environment['MIHOMO_BIN'] ?? '';
+  final singboxSkip = (Platform.environment['SINGBOX_SKIP'] ?? '')
+      .split(',')
+      .map((e) => e.trim())
+      .where((e) => e.isNotEmpty)
+      .toSet();
   late final List<Profile> profiles;
   setUpAll(() => profiles = _profiles());
 
@@ -128,6 +135,7 @@ void main() {
     for (final p in profiles) {
       final core = CoreRouter.resolve(p, preference: VpnCorePreference.singbox);
       if (core.core != VpnCoreId.singbox) continue;
+      if (singboxSkip.contains(p.protocol.name)) continue;
       final Map<String, String> configs;
       try {
         configs = {

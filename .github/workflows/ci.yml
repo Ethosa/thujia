@@ -1,0 +1,137 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "core-*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dart:
+    name: Analyze and test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Load pinned versions
+        run: grep -E '^[A-Z0-9_]+=' .github/versions.env >> "$GITHUB_ENV"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: Version labels match versions.env
+        run: python3 scripts/gen-core-versions.py --check
+      - name: flutter pub get
+        working-directory: app
+        run: flutter pub get
+      - name: flutter analyze
+        working-directory: app
+        run: flutter analyze lib test --no-fatal-infos
+      - name: flutter test
+        working-directory: app
+        run: flutter test
+
+  cores:
+    name: Generated configs vs real cores
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Load pinned versions
+        run: grep -E '^[A-Z0-9_]+=' .github/versions.env >> "$GITHUB_ENV"
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: Patched sing-box (XHTTP tests + binary)
+        run: |
+          bash scripts/ci/fetch-sing-box.sh
+          cd core/sing-box
+          go test ./transport/v2rayxhttp/...
+          go build -trimpath \
+            -tags with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api \
+            -ldflags "-s -w -checklinkname=0 -X github.com/sagernet/sing-box/constant.Version=${SINGBOX_VERSION#v}" \
+            -o "$RUNNER_TEMP/sing-box" ./cmd/sing-box
+      - name: Xray and mihomo (pinned, checksum-verified)
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSL -o xray.zip \
+            "https://github.com/XTLS/Xray-core/releases/download/${XRAY_VERSION}/Xray-linux-64.zip"
+          echo "${XRAY_LINUX_SHA256}  xray.zip" | sha256sum -c -
+          unzip -o -q xray.zip xray
+          curl -fsSL -o mihomo.gz \
+            "https://github.com/MetaCubeX/mihomo/releases/download/${MIHOMO_VERSION}/mihomo-linux-amd64-${MIHOMO_VERSION}.gz"
+          echo "${MIHOMO_LINUX_SHA256}  mihomo.gz" | sha256sum -c -
+          gunzip -c mihomo.gz > mihomo
+          chmod +x xray mihomo
+      - name: Validate generated configs
+        working-directory: app
+        env:
+          # Naive needs libcronet, which this runner does not have.
+          SINGBOX_SKIP: naive
+        run: |
+          flutter pub get
+          SINGBOX_BIN="$RUNNER_TEMP/sing-box" XRAY_BIN="$RUNNER_TEMP/xray" \
+            MIHOMO_BIN="$RUNNER_TEMP/mihomo" \
+            flutter test test/config_validation_test.dart
+
+  android-kotlin:
+    name: Android Kotlin compile
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Load pinned versions
+        run: grep -E '^[A-Z0-9_]+=' .github/versions.env >> "$GITHUB_ENV"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - uses: android-actions/setup-android@v3
+      - uses: nttld/setup-ndk@v1
+        id: setup-ndk
+        with:
+          ndk-version: ${{ env.NDK_RELEASE }}
+          add-to-path: true
+      - name: Android SDK + NDK env
+        run: |
+          echo "ANDROID_NDK_HOME=${{ steps.setup-ndk.outputs.ndk-path }}" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=${{ steps.setup-ndk.outputs.ndk-path }}" >> "$GITHUB_ENV"
+          if [ -n "${ANDROID_SDK_ROOT:-}" ]; then
+            echo "ANDROID_HOME=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
+          fi
+      - name: libbox + libXray AARs
+        env:
+          THUJIA_LIBBOX_PLATFORM: android
+        run: |
+          bash scripts/ci/fetch-sing-box.sh
+          bash scripts/ci/fetch-libxray.sh
+          bash scripts/ci/build-libbox-android.sh
+      - name: compileDebugKotlin
+        working-directory: app
+        run: |
+          flutter pub get
+          cd android
+          ./gradlew :app:compileDebugKotlin --console=plain

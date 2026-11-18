@@ -173,6 +173,34 @@ Bundled core matrix (checked 2026-11-18):
 
 Downloaded release assets are checked against SHA-256 pins before use.
 
+### CI and config validation
+
+[`ci.yml`](.github/workflows/ci.yml) runs on every push/PR: version-label
+check, `flutter analyze`, `flutter test`, the patched sing-box XHTTP tests,
+an Android Kotlin compile, and
+[`config_validation_test.dart`](app/test/config_validation_test.dart), which
+builds a config for every fixture link and feeds it to the real pinned cores
+(`sing-box check`, `xray run -test`, `mihomo -t`). Run it locally with a
+subscription of your own (never committed):
+
+```
+SINGBOX_BIN=… XRAY_BIN=… MIHOMO_BIN=… SUB_FILE=sub.txt   flutter test test/config_validation_test.dart
+```
+
+sing-box outbounds are emitted from a per-type field whitelist
+([`singbox_outbound.dart`](app/lib/features/vpn/singbox_outbound.dart)):
+sing-box rejects unknown JSON fields, so share-link extras never reach it.
+
+Xray 26 notes the builders and core router follow:
+- `allowInsecure` is gone. `pcs=` (`pinnedPeerCertSha256`) / `vcn=` are
+  passed through; an insecure link without a pin is routed to sing-box or
+  mihomo instead of Xray.
+- VLESS without TLS/REALITY/encryption and Trojan without TLS are refused
+  by Xray unless the server is a private IP; such links go to sing-box.
+- No `http`/`h2`/`quic` transports and no DoT DNS (`https://` is used).
+- `pqv=` in 3x-ui links is the REALITY ML-DSA-65 key (`mldsa65Verify`),
+  not VLESS Encryption.
+
 ### Secrets (optional)
 
 Without them, Android uses the debug keystore and Apple produces unsigned artifacts.
