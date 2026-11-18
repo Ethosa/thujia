@@ -227,14 +227,21 @@ object VpnNotifications {
     }
 
     fun startForeground(service: Service, id: Int, notification: Notification) {
-        if (Build.VERSION.SDK_INT >= 34) {
-            service.startForeground(
-                id,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
-            )
-        } else {
-            service.startForeground(id, notification)
+        try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                service.startForeground(
+                    id,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+                )
+            } else {
+                service.startForeground(id, notification)
+            }
+        } catch (e: IllegalStateException) {
+            // ForegroundServiceStartNotAllowedException (API 31+) is an
+            // IllegalStateException. A bound VpnService keeps running without
+            // FGS; crashing here would drop the tunnel instead.
+            DiagLog.e("VpnNotifications", "startForeground refused: ${e.message}")
         }
     }
 

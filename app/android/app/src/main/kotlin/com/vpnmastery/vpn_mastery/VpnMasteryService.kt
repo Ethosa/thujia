@@ -140,16 +140,26 @@ open class VpnMasteryService : VpnService(), LibboxPlatformDefaults {
                 val coreId = intent.getStringExtra(EXTRA_CORE_ID) ?: "singbox"
                 if (config.isNullOrBlank()) {
                     emit("error:missing config")
-                    stopSelf()
+                    abortStart()
                 } else if (coreId != "singbox" && coreId != "amneziaWg") {
                     DiagLog.e(TAG, "unsupported coreId=$coreId")
                     emit("error:core $coreId not bundled")
-                    stopSelf()
+                    abortStart()
                 } else {
                     startCore(config, coreId)
                 }
             }
             ACTION_STOP -> stopCore()
+            // Always-on VPN (boot, or toggled in system settings) starts us
+            // with SERVICE_INTERFACE and no config: restore the last session.
+            VpnService.SERVICE_INTERFACE, null -> {
+                if (commandServer != null || tunReady) return START_NOT_STICKY
+                val restored = runCatching { VpnCoreControl.startLast(this) }
+                    .onFailure { DiagLog.e(TAG, "always-on restore failed: ${it.message}") }
+                    .getOrDefault(false)
+                DiagLog.i(TAG, "always-on start: restored=$restored")
+                if (!restored) stopSelf(startId)
+            }
             ACTION_UPDATE_NOTIF -> {
                 if (!tunReady && commandServer == null) {
                     DiagLog.i(TAG, "UPDATE_NOTIF ignored (sing-box not running)")
@@ -182,7 +192,7 @@ open class VpnMasteryService : VpnService(), LibboxPlatformDefaults {
                 "logVerbose" to verboseLibbox.toString(),
             ),
         )
-        DiagLog.i(TAG, "config preview=${config.take(800).replace(Regex("\"(password|uuid|private_key|psk)\"\\s*:\\s*\"[^\"]*\""), "\"$1\":\"***\"")}")
+        DiagLog.i(TAG, "config preview=${config.take(800).replace(Regex("\"(password|uuid|private_key|psk|pre_shared_key|auth_str|auth|token|username|short_id)\"\\s*:\\s*\"[^\"]*\""), "\"$1\":\"***\"")}")
         rememberProxyOutbound(config)
         startFg()
         executor.execute {
@@ -446,15 +456,8 @@ open class VpnMasteryService : VpnService(), LibboxPlatformDefaults {
             .addRoute("0.0.0.0", 0)
             .addDnsServer("1.1.1.1")
             .addDnsServer("8.8.8.8")
-        runCatching { builder.addDisallowedApplication(packageName) }
-        when (bypass.mode) {
-            "exclude" -> bypass.packages.forEach { pkg ->
-                runCatching { builder.addDisallowedApplication(pkg) }
-            }
-            "include" -> bypass.packages.forEach { pkg ->
-                runCatching { builder.addAllowedApplication(pkg) }
-            }
-        }
+        TunBuilderSupport.addIpv6Catchall(builder, TAG)
+        TunBuilderSupport.applyPerApp(builder, packageName, bypass.mode, bypass.packages, TAG)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             builder.setMetered(false)
         }
@@ -483,6 +486,7 @@ open class VpnMasteryService : VpnService(), LibboxPlatformDefaults {
             appendLine("tunnel:")
             appendLine("  mtu: $mtu")
             appendLine("  ipv4: $TUN_IPV4")
+            appendLine("  ipv6: \'${TunBuilderSupport.TUN_IPV6}\'")
             appendLine("socks5:")
             appendLine("  port: $HEV_SOCKS_PORT")
             appendLine("  address: 127.0.0.1")
@@ -523,7 +527,8 @@ open class VpnMasteryService : VpnService(), LibboxPlatformDefaults {
                     tempPath = temp.absolutePath
                     fixAndroidStack = true
                     logMaxLines = 2000
-                    debug = true
+                    // Debug-only: extra libbox diagnostics stay out of release builds.
+                    debug = (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
                 },
             )
             setupDone = true
@@ -549,6 +554,14 @@ open class VpnMasteryService : VpnService(), LibboxPlatformDefaults {
 
     private fun startFg() {
         pushNotif()
+    }
+
+    /** Started via startForegroundService: Android 12+ kills the app if we
+     *  stop without ever calling startForeground, so promote, then stop. */
+    private fun abortStart() {
+        runCatching { pushNotif() }
+        stopFg()
+        stopSelf()
     }
 
     private fun markConnected() {

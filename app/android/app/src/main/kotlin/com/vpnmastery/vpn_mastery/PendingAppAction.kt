@@ -5,8 +5,6 @@ import io.flutter.plugin.common.EventChannel
 
 /** One-shot connect / disconnect / import requested by a tile, shortcut, or share. */
 object PendingAppAction {
-    const val EXTRA_ACTION = "thujia.action"
-    const val EXTRA_TEXT = "thujia.text"
     const val ACTION_CONNECT = "com.vpnmastery.vpn_mastery.CONNECT"
     const val ACTION_DISCONNECT = "com.vpnmastery.vpn_mastery.DISCONNECT"
 
@@ -37,22 +35,24 @@ object PendingAppAction {
         return hashMapOf("action" to a, "text" to t)
     }
 
+    /** MainActivity is exported (launcher, share, links): any app can start
+     *  it with any action. Disconnect is honoured only through the
+     *  non-exported TrustedActionActivity alias (tile, our shortcuts), so a
+     *  foreign app cannot silently drop the tunnel. Imports always go
+     *  through a confirmation dialog in Dart. */
     fun capture(intent: Intent?): Boolean {
         if (intent == null) return false
-        val extra = intent.getStringExtra(EXTRA_ACTION)
-        if (extra == "connect" || extra == "disconnect" || extra == "import") {
-            val body = intent.getStringExtra(EXTRA_TEXT)
-                ?: intent.getStringExtra(Intent.EXTRA_TEXT)
-                ?: intent.dataString
-            offer(extra, if (extra == "import") body else null)
-            return true
-        }
+        val trusted = intent.component?.className?.endsWith(".TrustedActionActivity") == true
         when (intent.action) {
             ACTION_CONNECT -> {
                 offer("connect")
                 return true
             }
             ACTION_DISCONNECT -> {
+                if (!trusted) {
+                    DiagLog.w("PendingAppAction", "ignored DISCONNECT from an external caller")
+                    return false
+                }
                 offer("disconnect")
                 return true
             }

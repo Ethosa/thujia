@@ -7,7 +7,7 @@
         android:shortcutShortLabel="@string/shortcut_connect">
         <intent
             android:action="com.vpnmastery.vpn_mastery.CONNECT"
-            android:targetClass="com.vpnmastery.vpn_mastery.MainActivity"
+            android:targetClass="com.vpnmastery.vpn_mastery.TrustedActionActivity"
             android:targetPackage="com.vpnmastery.vpn_mastery"/>
     </shortcut>
     <shortcut
@@ -17,7 +17,7 @@
         android:shortcutShortLabel="@string/shortcut_disconnect">
         <intent
             android:action="com.vpnmastery.vpn_mastery.DISCONNECT"
-            android:targetClass="com.vpnmastery.vpn_mastery.MainActivity"
+            android:targetClass="com.vpnmastery.vpn_mastery.TrustedActionActivity"
             android:targetPackage="com.vpnmastery.vpn_mastery"/>
     </shortcut>
 </shortcuts>

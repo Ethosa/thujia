@@ -3,7 +3,7 @@ import 'package:vpn_mastery/models/profile.dart';
 /// Official TrustTunnel client INI/TOML consumed by libtrusttunnel_android.
 class TrustTunnelConfigBuilder {
   static const socksListenHost = '127.0.0.1';
-  static const socksListenPort = 10813;
+  static const socksListenPort = 10817;
 
   static String build(
     Profile profile, {

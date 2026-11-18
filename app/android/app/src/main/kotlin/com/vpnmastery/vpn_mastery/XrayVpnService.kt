@@ -219,15 +219,8 @@ class XrayVpnService : VpnService() {
                     .addRoute("0.0.0.0", 0)
                     .addDnsServer("1.1.1.1")
                     .addDnsServer("8.8.8.8")
-                runCatching { builder.addDisallowedApplication(packageName) }
-                when (bypass.mode) {
-                    "exclude" -> bypass.packages.forEach { pkg ->
-                        runCatching { builder.addDisallowedApplication(pkg) }
-                    }
-                    "include" -> bypass.packages.forEach { pkg ->
-                        runCatching { builder.addAllowedApplication(pkg) }
-                    }
-                }
+                TunBuilderSupport.addIpv6Catchall(builder, TAG)
+                TunBuilderSupport.applyPerApp(builder, packageName, bypass.mode, bypass.packages, TAG)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     builder.setMetered(false)
                 }
@@ -280,6 +273,7 @@ class XrayVpnService : VpnService() {
             appendLine("tunnel:")
             appendLine("  mtu: $mtu")
             appendLine("  ipv4: $TUN_IPV4")
+            appendLine("  ipv6: \'${TunBuilderSupport.TUN_IPV6}\'")
             appendLine("socks5:")
             appendLine("  port: $SOCKS_PORT")
             appendLine("  address: 127.0.0.1")

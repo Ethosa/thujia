@@ -21,6 +21,9 @@
         android:icon="@mipmap/ic_launcher"
         android:networkSecurityConfig="@xml/network_security_config"
         android:extractNativeLibs="true"
+        android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:enableOnBackInvokedCallback="true">
         <activity
             android:name=".MainActivity"
@@ -41,11 +44,6 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
-            </intent-filter>
-            <intent-filter>
-                <action android:name="com.vpnmastery.vpn_mastery.CONNECT"/>
-                <action android:name="com.vpnmastery.vpn_mastery.DISCONNECT"/>
-                <category android:name="android.intent.category.DEFAULT"/>
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND"/>
@@ -79,9 +77,15 @@
                 <data android:scheme="openflux"/>
                 <data android:scheme="awg"/>
                 <data android:scheme="amneziawg"/>
-                <data android:scheme="tg"/>
             </intent-filter>
         </activity>
+
+        <!-- Not exported: only this app (tile, launcher shortcuts, which run
+             as the publisher) can ask for connect/disconnect through it. -->
+        <activity-alias
+            android:name=".TrustedActionActivity"
+            android:targetActivity=".MainActivity"
+            android:exported="false"/>
 
         <service
             android:name=".VpnToggleTile"
