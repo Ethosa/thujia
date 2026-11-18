@@ -17,7 +17,11 @@
 #include <taskschd.h>
 #include <wlanapi.h>
 
+#include <sddl.h>
+
+#include <algorithm>
 #include <cstring>
+#include <thread>
 #include <vector>
 
 #include "resource.h"
@@ -30,7 +34,10 @@ namespace {
 #define MOD_NOREPEAT 0x4000
 #endif
 
-constexpr wchar_t kMutexName[] = L"Global\\ThujiaSingleInstance";
+// Per logon session. The object itself is restricted to this user (see
+// UserOnlySecurity), so other users and sandboxed processes cannot squat it.
+constexpr wchar_t kMutexName[] = L"Local\\ThujiaSingleInstance";
+constexpr DWORD kMaxForwardBytes = 64 * 1024;
 constexpr wchar_t kAppUserModelId[] = L"com.vpnmastery.thujia";
 constexpr wchar_t kTaskName[] = L"Thujia";
 // Stable identity so NIM_ADD after hide/show or explorer restart replaces
@@ -44,7 +51,6 @@ static const GUID kTrayIconGuid = {
 #ifndef NIF_SHOWTIP
 #define NIF_SHOWTIP 0x00000080
 #endif
-constexpr ULONG_PTR kCopyDataId = 0x5448554A;
 constexpr int kHotkeyId = 1;
 constexpr UINT kIdShow = 40001;
 constexpr UINT kIdConnect = 40002;
@@ -56,8 +62,11 @@ constexpr const wchar_t* kProtocolSchemes[] = {
     L"hysteria2",   L"hy2",      L"wireguard", L"wg",        L"naive",
     L"mieru",       L"mierus",   L"tt",        L"olcrtc",    L"qwdtt",
     L"wdtt",        L"csqtt",    L"awg",       L"amneziawg", L"anytls",
-    L"tuic",        L"socks",    L"socks5",    L"socks5h", L"tg",
+    L"tuic",        L"socks",    L"socks5",    L"socks5h",
 };
+
+// Registered by older builds; removed again if they still point at us.
+constexpr const wchar_t* kLegacySchemes[] = {L"tg"};
 
 bool IsProtocolScheme(const std::string& scheme) {
   const std::wstring wide = Utf16FromUtf8(scheme);
@@ -155,10 +164,134 @@ bool IsProcessElevated() {
   return ok == TRUE && elevation.TokenIsElevated != 0;
 }
 
+// String SID of this process's user. The elevated and the filtered token
+// of one logon share it.
+std::wstring CurrentUserSid() {
+  HANDLE token = nullptr;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+    return {};
+  }
+  std::wstring out;
+  DWORD size = 0;
+  GetTokenInformation(token, TokenUser, nullptr, 0, &size);
+  if (size > 0) {
+    std::vector<BYTE> buf(size);
+    if (GetTokenInformation(token, TokenUser, buf.data(), size, &size)) {
+      LPWSTR str = nullptr;
+      if (ConvertSidToStringSidW(
+              reinterpret_cast<TOKEN_USER*>(buf.data())->User.Sid, &str)) {
+        out = str;
+        LocalFree(str);
+      }
+    }
+  }
+  CloseHandle(token);
+  return out;
+}
+
+// This user and SYSTEM only, medium integrity label: an elevated instance
+// stays reachable from the normal shell, while low-integrity (sandboxed)
+// processes and other users are refused by the kernel.
+class UserOnlySecurity {
+ public:
+  UserOnlySecurity() {
+    const std::wstring sid = CurrentUserSid();
+    if (sid.empty()) {
+      return;
+    }
+    const std::wstring sddl =
+        L"D:P(A;;GA;;;" + sid + L")(A;;GA;;;SY)S:(ML;;NW;;;ME)";
+    if (ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl.c_str(), SDDL_REVISION_1, &sd_, nullptr)) {
+      sa_.nLength = sizeof(sa_);
+      sa_.lpSecurityDescriptor = sd_;
+      sa_.bInheritHandle = FALSE;
+    }
+  }
+  ~UserOnlySecurity() {
+    if (sd_ != nullptr) {
+      LocalFree(sd_);
+    }
+  }
+  UserOnlySecurity(const UserOnlySecurity&) = delete;
+  UserOnlySecurity& operator=(const UserOnlySecurity&) = delete;
+  SECURITY_ATTRIBUTES* get() { return sd_ != nullptr ? &sa_ : nullptr; }
+
+ private:
+  PSECURITY_DESCRIPTOR sd_ = nullptr;
+  SECURITY_ATTRIBUTES sa_{};
+};
+
+std::wstring InstancePipeName() {
+  DWORD session = 0;
+  ProcessIdToSessionId(GetCurrentProcessId(), &session);
+  return L"\\\\.\\pipe\\Thujia-" + CurrentUserSid() + L"-" +
+         std::to_wstring(session);
+}
+
+std::wstring ReadForwardedCommand(HANDLE pipe) {
+  std::vector<char> data;
+  char buf[4096];
+  for (;;) {
+    DWORD got = 0;
+    const BOOL ok = ReadFile(pipe, buf, sizeof(buf), &got, nullptr);
+    data.insert(data.end(), buf, buf + got);
+    if (data.size() > kMaxForwardBytes) {
+      return {};
+    }
+    if (ok) {
+      break;
+    }
+    if (GetLastError() != ERROR_MORE_DATA) {
+      return {};
+    }
+  }
+  std::wstring cmd(reinterpret_cast<const wchar_t*>(data.data()),
+                   data.size() / sizeof(wchar_t));
+  while (!cmd.empty() && cmd.back() == L'\0') {
+    cmd.pop_back();
+  }
+  return cmd;
+}
+
+// Hands this process's command line to the running instance. The pipe is
+// only accepted when it belongs to the process that owns the main window.
+bool ForwardCommandLine(DWORD server_pid) {
+  const std::wstring name = InstancePipeName();
+  const std::wstring cmd = GetCommandLineW();
+  for (int i = 0; i < 50; ++i) {
+    HANDLE pipe = CreateFileW(name.c_str(), GENERIC_WRITE, 0, nullptr,
+                              OPEN_EXISTING,
+                              SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
+                              nullptr);
+    if (pipe == INVALID_HANDLE_VALUE) {
+      if (GetLastError() == ERROR_PIPE_BUSY) {
+        WaitNamedPipeW(name.c_str(), 100);
+      } else {
+        Sleep(100);  // The instance has not opened the pipe yet.
+      }
+      continue;
+    }
+    ULONG pid = 0;
+    bool ok = GetNamedPipeServerProcessId(pipe, &pid) && pid == server_pid;
+    if (ok) {
+      DWORD written = 0;
+      const DWORD bytes = static_cast<DWORD>(
+          std::min<size_t>(cmd.size() * sizeof(wchar_t), kMaxForwardBytes));
+      ok = WriteFile(pipe, cmd.data(), bytes, &written, nullptr) &&
+           written == bytes;
+    }
+    CloseHandle(pipe);
+    return ok;
+  }
+  return false;
+}
+
 bool AcquireInstanceMutex(HANDLE* out, SECURITY_ATTRIBUTES* sa) {
   *out = CreateMutexW(sa, TRUE, kMutexName);
   if (*out == nullptr) {
-    return true;
+    // Held by an instance whose object we may not open: it is running.
+    return GetLastError() != ERROR_ACCESS_DENIED;
   }
   if (GetLastError() != ERROR_ALREADY_EXISTS) {
     return true;
@@ -243,16 +376,11 @@ void WindowsShell::SetAppUserModelId() {
 }
 
 bool WindowsShell::TryBecomeSingleton() {
-  SECURITY_DESCRIPTOR sd;
-  InitializeSecurityDescriptor(&sd, SECURITY_DESCRIPTOR_REVISION);
-  SetSecurityDescriptorDacl(&sd, TRUE, nullptr, FALSE);
-  SECURITY_ATTRIBUTES sa{};
-  sa.nLength = sizeof(sa);
-  sa.lpSecurityDescriptor = &sd;
-  sa.bInheritHandle = FALSE;
+  UserOnlySecurity security;
+  SECURITY_ATTRIBUTES* sa = security.get();
 
   const bool elevated_restart = CommandLineHasFlag(L"--elevated-restart");
-  if (AcquireInstanceMutex(&mutex_, &sa)) {
+  if (AcquireInstanceMutex(&mutex_, sa)) {
     return true;
   }
 
@@ -261,7 +389,7 @@ bool WindowsShell::TryBecomeSingleton() {
   if (elevated_restart) {
     for (int i = 0; i < 80; ++i) {
       Sleep(100);
-      if (AcquireInstanceMutex(&mutex_, &sa)) {
+      if (AcquireInstanceMutex(&mutex_, sa)) {
         return true;
       }
     }
@@ -285,13 +413,92 @@ bool WindowsShell::TryBecomeSingleton() {
     AllowSetForegroundWindow(pid);
   }
 
-  std::wstring cmd = GetCommandLineW();
-  COPYDATASTRUCT cds{};
-  cds.dwData = kCopyDataId;
-  cds.cbData = static_cast<DWORD>((cmd.size() + 1) * sizeof(wchar_t));
-  cds.lpData = cmd.data();
-  SendMessageW(hwnd, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&cds));
+  if (pid != 0) {
+    ForwardCommandLine(pid);
+  }
   return false;
+}
+
+// Second instances forward their command line over a named pipe instead of
+// WM_COPYDATA: the pipe's ACL and integrity label let the kernel reject
+// other users and sandboxed (low-integrity) senders, which a window message
+// filter cannot tell apart.
+void WindowsShell::StartForwardServer() {
+  if (forward_started_ || hwnd_ == nullptr) {
+    return;
+  }
+  forward_started_ = true;
+  const std::wstring name = InstancePipeName();
+  const HWND target = hwnd_;
+  const UINT msg = forward_msg_;
+  std::thread([this, name, target, msg]() {
+    UserOnlySecurity security;
+    // FIRST_PIPE_INSTANCE: fail rather than join a pipe someone else made.
+    HANDLE pipe = CreateNamedPipeW(
+        name.c_str(), PIPE_ACCESS_INBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE,
+        PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT |
+            PIPE_REJECT_REMOTE_CLIENTS,
+        1, 0, kMaxForwardBytes, 0, security.get());
+    if (pipe == INVALID_HANDLE_VALUE) {
+      return;
+    }
+    for (;;) {
+      const bool connected = ConnectNamedPipe(pipe, nullptr) ||
+                             GetLastError() == ERROR_PIPE_CONNECTED;
+      if (connected) {
+        std::wstring cmd = ReadForwardedCommand(pipe);
+        if (!cmd.empty()) {
+          {
+            std::lock_guard<std::mutex> lock(forward_mutex_);
+            if (forwarded_.size() < 16) {
+              forwarded_.push_back(std::move(cmd));
+            }
+          }
+          PostMessageW(target, msg, 0, 0);
+        }
+      }
+      DisconnectNamedPipe(pipe);
+    }
+  }).detach();
+}
+
+void WindowsShell::DrainForwarded() {
+  std::deque<std::wstring> batch;
+  {
+    std::lock_guard<std::mutex> lock(forward_mutex_);
+    batch.swap(forwarded_);
+  }
+  for (const auto& cmd : batch) {
+    ParseCommandLine(cmd.c_str(), true);
+  }
+}
+
+bool WindowsShell::AdoptProcess(DWORD pid) {
+  if (pid == 0 || pid == GetCurrentProcessId()) {
+    return false;
+  }
+  if (job_ == nullptr) {
+    HANDLE job = CreateJobObjectW(nullptr, nullptr);
+    if (job == nullptr) {
+      return false;
+    }
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION info{};
+    info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, &info,
+                                 sizeof(info))) {
+      CloseHandle(job);
+      return false;
+    }
+    job_ = job;
+  }
+  HANDLE process =
+      OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, FALSE, pid);
+  if (process == nullptr) {
+    return false;
+  }
+  const BOOL ok = AssignProcessToJobObject(job_, process);
+  CloseHandle(process);
+  return ok == TRUE;
 }
 
 void WindowsShell::ConsumeCommandLine(const wchar_t* command_line) {
@@ -352,8 +559,8 @@ void WindowsShell::Bind(Win32Window* window,
   taskbar_created_ = RegisterWindowMessageW(L"TaskbarCreated");
   if (hwnd_ && taskbar_created_) {
     ChangeWindowMessageFilterEx(hwnd_, taskbar_created_, MSGFLT_ALLOW, nullptr);
-    ChangeWindowMessageFilterEx(hwnd_, WM_COPYDATA, MSGFLT_ALLOW, nullptr);
   }
+  StartForwardServer();
 
   methods_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
       messenger, "com.vpnmastery.vpn_mastery/windows",
@@ -425,6 +632,10 @@ bool WindowsShell::HandleMessage(HWND hwnd,
     AddTrayIcon();
     return true;
   }
+  if (message == forward_msg_) {
+    DrainForwarded();
+    return true;
+  }
 
   switch (message) {
     case WM_SIZE:
@@ -448,21 +659,6 @@ bool WindowsShell::HandleMessage(HWND hwnd,
         return true;
       }
       break;
-
-    case WM_COPYDATA: {
-      const auto* cds = reinterpret_cast<COPYDATASTRUCT*>(lparam);
-      if (cds == nullptr || cds->dwData != kCopyDataId || cds->lpData == nullptr) {
-        break;
-      }
-      const auto* raw = static_cast<const wchar_t*>(cds->lpData);
-      const size_t chars = cds->cbData / sizeof(wchar_t);
-      std::wstring cmd(raw, raw + (chars > 0 ? chars : 0));
-      if (!cmd.empty() && cmd.back() == L'\0') {
-        cmd.pop_back();
-      }
-      ParseCommandLine(cmd.c_str(), true);
-      return true;
-    }
 
     case WM_TIMER:
       if (wparam == quit_timer_id_) {
@@ -545,7 +741,7 @@ void WindowsShell::RequestQuit() {
   quitting_ = true;
   OfferAction("quit", {});
   if (hwnd_) {
-    SetTimer(hwnd_, quit_timer_id_, 4000, nullptr);
+    SetTimer(hwnd_, quit_timer_id_, 8000, nullptr);
   } else {
     ForceQuit();
   }
@@ -855,23 +1051,31 @@ void WindowsShell::ApplyProtocolHandlers(bool enable) {
   command += exe;
   command += L"\" \"%1\"";
 
+  // Deletes the scheme only while it still points at this exe.
+  const auto unregister = [&exe](const std::wstring& key) {
+    const std::wstring command_key = key + L"\\shell\\open\\command";
+    DWORD bytes = 0;
+    if (RegGetValueW(HKEY_CURRENT_USER, command_key.c_str(), nullptr,
+                     RRF_RT_REG_SZ, nullptr, nullptr, &bytes) == ERROR_SUCCESS &&
+        bytes >= sizeof(wchar_t)) {
+      std::wstring registered(bytes / sizeof(wchar_t), L'\0');
+      if (RegGetValueW(HKEY_CURRENT_USER, command_key.c_str(), nullptr,
+                       RRF_RT_REG_SZ, nullptr, registered.data(), &bytes) ==
+              ERROR_SUCCESS &&
+          registered.find(exe) != std::wstring::npos) {
+        RegDeleteTreeW(HKEY_CURRENT_USER, key.c_str());
+      }
+    }
+  };
+  for (const wchar_t* scheme : kLegacySchemes) {
+    unregister(std::wstring(L"Software\\Classes\\") + scheme);
+  }
+
   for (const wchar_t* scheme : kProtocolSchemes) {
     std::wstring key = L"Software\\Classes\\";
     key += scheme;
     if (!enable) {
-      const std::wstring command_key = key + L"\\shell\\open\\command";
-      DWORD bytes = 0;
-      if (RegGetValueW(HKEY_CURRENT_USER, command_key.c_str(), nullptr,
-                       RRF_RT_REG_SZ, nullptr, nullptr, &bytes) == ERROR_SUCCESS &&
-          bytes >= sizeof(wchar_t)) {
-        std::wstring registered(bytes / sizeof(wchar_t), L'\0');
-        if (RegGetValueW(HKEY_CURRENT_USER, command_key.c_str(), nullptr,
-                         RRF_RT_REG_SZ, nullptr, registered.data(), &bytes) ==
-                ERROR_SUCCESS &&
-            registered.find(exe) != std::wstring::npos) {
-          RegDeleteTreeW(HKEY_CURRENT_USER, key.c_str());
-        }
-      }
+      unregister(key);
       continue;
     }
     HKEY hkey = nullptr;
@@ -1232,6 +1436,20 @@ void WindowsShell::OnMethodCall(
   if (method == "confirmQuit") {
     ForceQuit();
     result->Success();
+    return;
+  }
+  if (method == "adoptProcess") {
+    int64_t pid = 0;
+    if (args != nullptr) {
+      if (const auto* i32 = std::get_if<int32_t>(args)) {
+        pid = *i32;
+      } else if (const auto* i64 = std::get_if<int64_t>(args)) {
+        pid = *i64;
+      }
+    }
+    const bool ok = pid > 0 && pid <= 0xFFFFFFFFLL &&
+                    AdoptProcess(static_cast<DWORD>(pid));
+    result->Success(flutter::EncodableValue(ok));
     return;
   }
   if (method == "isElevated") {

@@ -420,6 +420,7 @@ class DesktopTunEngine implements VpnEngine {
       workingDirectory: _adblock.parent.path,
       runInShell: false,
     );
+    await _adopt(proc);
     _adblockProc = proc;
     _pipe(proc, 'adblock');
     unawaited(
@@ -462,6 +463,20 @@ class DesktopTunEngine implements VpnEngine {
     return false;
   }
 
+  /// Windows TEMP is already per-user. On Linux/macOS /tmp is shared, so
+  /// sidecar homes (credentials, sockets) go to a user-only directory.
+  String _privateRuntimeDir() {
+    if (Platform.isWindows) return Directory.systemTemp.path;
+    final env = Platform.environment;
+    final runtime = env['XDG_RUNTIME_DIR'];
+    if (runtime != null && runtime.isNotEmpty && Directory(runtime).existsSync()) {
+      return '$runtime${_sep}thujia';
+    }
+    final home = env['HOME'];
+    if (home != null && home.isNotEmpty) return '$home$_sep.cache${_sep}thujia';
+    return Directory.systemTemp.path;
+  }
+
   Future<String> _writeTemp(String name, String body) async {
     final dir = await Directory.systemTemp.createTemp('thujia-config-');
     _tempConfigDirs.add(dir);
@@ -470,6 +485,9 @@ class DesktopTunEngine implements VpnEngine {
       await File('${dir.path}${_sep}owner.txt')
           .writeAsString(Platform.resolvedExecutable);
       await file.writeAsString(body);
+      if (!Platform.isWindows) {
+        await Process.run('chmod', ['700', dir.path]);
+      }
       return file.path;
     } catch (_) {
       _tempConfigDirs.remove(dir);
@@ -513,6 +531,7 @@ class DesktopTunEngine implements VpnEngine {
       workingDirectory: _workDir.path,
       runInShell: false,
     );
+    await _adopt(proc);
     _process = proc;
     _exitWait = Completer<void>();
     _pipe(proc, 'sing-box');
@@ -568,6 +587,7 @@ class DesktopTunEngine implements VpnEngine {
       includeParentEnvironment: true,
       runInShell: false,
     );
+    await _adopt(proc);
     _sidecar = proc;
     _pipe(proc, tag);
     unawaited(
@@ -623,9 +643,15 @@ class DesktopTunEngine implements VpnEngine {
   }
 
   Future<Directory> _ensureSidecarHome(String name) async {
-    final dir = Directory('${Directory.systemTemp.path}$_sep$name');
+    final dir = Directory('${_privateRuntimeDir()}$_sep$name');
+    if (FileSystemEntity.isLinkSync(dir.path)) {
+      throw StateError('refusing symlinked sidecar home ${dir.path}');
+    }
     if (!await dir.exists()) {
       await dir.create(recursive: true);
+    }
+    if (!Platform.isWindows) {
+      await Process.run('chmod', ['700', dir.path]);
     }
     await File('${dir.path}${_sep}owner.txt')
         .writeAsString(Platform.resolvedExecutable);
@@ -860,6 +886,14 @@ class DesktopTunEngine implements VpnEngine {
     await _startSidecarExe(exe, ['-c', path], tag: 'awg');
   }
 
+  /// Windows: tie the child to the app's kill-on-close job object.
+  Future<void> _adopt(Process proc) async {
+    if (!Platform.isWindows) return;
+    if (!await WindowsHost.adoptProcess(proc.pid)) {
+      _pushLog(_stamp('W', 'supervisor', 'job object: pid ${proc.pid} not adopted'));
+    }
+  }
+
   void _pipe(Process proc, String tag) {
     void listen(Stream<List<int>> source) {
       source
@@ -888,8 +922,15 @@ class DesktopTunEngine implements VpnEngine {
     );
   }
 
+  Future<void>? _stopping;
+
+  /// Overlapping calls share one stop, so status and temp cleanup never race.
   @override
-  Future<void> stop() async {
+  Future<void> stop() => _stopping ??= _stopBody().whenComplete(() {
+    _stopping = null;
+  });
+
+  Future<void> _stopBody() async {
     _pushLog(_stamp('I', 'tun', 'stop'));
     final tun = _process;
     final side = _sidecar;
@@ -897,18 +938,31 @@ class DesktopTunEngine implements VpnEngine {
     _process = null;
     _sidecar = null;
     _adblockProc = null;
-    for (final proc in [tun, side, ads]) {
-      if (proc == null) continue;
-      proc.kill();
-      try {
-        await proc.exitCode.timeout(const Duration(seconds: 4));
-      } catch (_) {
-        proc.kill();
-      }
-    }
+    await Future.wait([
+      for (final proc in [tun, side, ads])
+        if (proc != null) _terminate(proc),
+    ]);
     _setStatus('disconnected');
     _windowsTraffic?.reset();
     await _clearTempConfigs();
+  }
+
+  /// SIGTERM (TUN cores restore routes on it), then SIGKILL after 4 s.
+  /// On Windows kill() is already TerminateProcess.
+  Future<void> _terminate(Process proc) async {
+    try {
+      proc.kill();
+    } catch (_) {}
+    try {
+      await proc.exitCode.timeout(const Duration(seconds: 4));
+    } catch (_) {
+      try {
+        proc.kill(ProcessSignal.sigkill);
+      } catch (_) {}
+      try {
+        await proc.exitCode.timeout(const Duration(seconds: 2));
+      } catch (_) {}
+    }
   }
 
   String _deviceName() {
@@ -1321,6 +1375,7 @@ class DesktopTunEngine implements VpnEngine {
           environment: xray ? _xrayGeodataEnv() : null,
         );
         _probeProcs.add(proc);
+        await _adopt(proc);
         final ready = await _waitProbePort(proc, listenPort, readyTimeout);
         if (!ready) continue;
         final result = await probeThroughLocalHttp(
@@ -1381,6 +1436,7 @@ class DesktopTunEngine implements VpnEngine {
         environment: xray ? _xrayGeodataEnv() : null,
       );
       _probeProcs.add(proc);
+      await _adopt(proc);
       final readyTimeout = Platform.isWindows
           ? const Duration(milliseconds: 5000)
           : const Duration(milliseconds: 2500);
@@ -1561,6 +1617,7 @@ class DesktopTunEngine implements VpnEngine {
           environment: {'MIERU_CONFIG_JSON_FILE': cfg, 'HOME': home.path},
         );
         _probeProcs.add(proc);
+        await _adopt(proc);
         final ok = await _waitProbePort(
           proc,
           socksPort,
@@ -1582,6 +1639,7 @@ class DesktopTunEngine implements VpnEngine {
           cfg,
         ], workingDirectory: _trusttunnel.parent.path);
         _probeProcs.add(proc);
+        await _adopt(proc);
         final ok = await _waitProbePort(
           proc,
           socksPort,
@@ -1626,6 +1684,7 @@ class DesktopTunEngine implements VpnEngine {
           environment: {'HOME': home.path},
         );
         _probeProcs.add(proc);
+        await _adopt(proc);
         final ok = await _waitProbePort(
           proc,
           socksPort,
@@ -1672,6 +1731,7 @@ class DesktopTunEngine implements VpnEngine {
           environment: {'HOME': csqttHome.path},
         );
         _probeProcs.add(csqttProc);
+        await _adopt(csqttProc);
         final csqttOk = await _waitProbePort(
           csqttProc,
           socksPort,
@@ -1722,6 +1782,7 @@ class DesktopTunEngine implements VpnEngine {
           environment: {'HOME': fluxHome.path},
         );
         _probeProcs.add(fluxProc);
+        await _adopt(fluxProc);
         final fluxOk = await _waitProbePort(
           fluxProc,
           socksPort,
@@ -1743,6 +1804,7 @@ class DesktopTunEngine implements VpnEngine {
           cfg,
         ], workingDirectory: _olcrtc.parent.path);
         _probeProcs.add(proc);
+        await _adopt(proc);
         final ok = await _waitProbePort(
           proc,
           socksPort,
@@ -1769,6 +1831,7 @@ class DesktopTunEngine implements VpnEngine {
           cfg,
         ], workingDirectory: home.path);
         _probeProcs.add(proc);
+        await _adopt(proc);
         final ok = await _waitProbePort(
           proc,
           socksPort,
@@ -1831,6 +1894,7 @@ class DesktopTunEngine implements VpnEngine {
         path,
       ], workingDirectory: _awg.parent.path);
       _probeProcs.add(proc);
+      await _adopt(proc);
       final exited = proc.exitCode.then((_) {
         alive = false;
       });

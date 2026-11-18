@@ -666,6 +666,11 @@ class AppStrings {
   String get removeServer => isRu ? 'Удалить сервер' : 'Remove server';
   String get localBadge => isRu ? 'Своя' : 'Local';
   String get linksImported => isRu ? 'Ссылки добавлены' : 'Links imported';
+  String get externalImportTitle =>
+      isRu ? 'Добавить из другого приложения?' : 'Add from another app?';
+  String get externalImportBody => isRu
+      ? 'Другое приложение передало ссылку. Добавляйте только то, чему доверяете.'
+      : 'Another app sent this link. Only add links you trust.';
   String get copiedShare => isRu ? 'Ссылки скопированы' : 'Links copied';
   String get noShareLinks =>
       isRu ? 'Нечем поделиться — нет ссылок' : 'Nothing to share yet';

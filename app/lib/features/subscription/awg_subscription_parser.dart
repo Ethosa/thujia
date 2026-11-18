@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'package:uuid/uuid.dart';
 import 'package:vpn_mastery/features/subscription/amnezia_vpn_uri.dart';
 import 'package:vpn_mastery/features/subscription/subscription_parser.dart';
-import 'package:vpn_mastery/features/subscription/uri_parsers.dart';
 import 'package:vpn_mastery/models/profile.dart';
 
 /// Parses AWG / Amnezia subscription bodies (`/awg/` URLs, vpn://, .conf).

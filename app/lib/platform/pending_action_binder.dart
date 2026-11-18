@@ -8,8 +8,15 @@ import 'package:vpn_mastery/services/app_state.dart';
 import 'package:vpn_mastery/widgets/ui_feedback.dart';
 
 class PendingActionBinder extends StatefulWidget {
-  const PendingActionBinder({super.key, required this.child});
+  const PendingActionBinder({
+    super.key,
+    required this.navigatorKey,
+    required this.child,
+  });
 
+  /// The binder sits above the Navigator (MaterialApp.builder), so dialogs
+  /// go through the app's navigator.
+  final GlobalKey<NavigatorState> navigatorKey;
   final Widget child;
 
   @override
@@ -51,6 +58,12 @@ class _PendingActionBinderState extends State<PendingActionBinder> {
         await WindowsHost.confirmQuit();
         return;
       }
+      // Links arrive from other apps (protocol handler, share sheet): never
+      // add them silently.
+      if (action == 'import' && !await _confirmImport(payload['text'] ?? '')) {
+        return;
+      }
+      if (!mounted) return;
       final message = await state.handleExternalAction(
         action,
         payload['text'],
@@ -61,6 +74,45 @@ class _PendingActionBinderState extends State<PendingActionBinder> {
       if (!mounted) return;
       showAppSnack(context, errorMessage(e, state.t));
     }
+  }
+
+  Future<bool> _confirmImport(String text) async {
+    final raw = text.trim();
+    if (raw.isEmpty) return false;
+    final ctx = widget.navigatorKey.currentContext;
+    if (ctx == null) return false;
+    final t = AppStateScope.of(context).t;
+    final preview = raw.length > 160 ? '${raw.substring(0, 160)}…' : raw;
+    final ok = await showDialog<bool>(
+      context: ctx,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(t.externalImportTitle),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(t.externalImportBody),
+            const SizedBox(height: 12),
+            SelectableText(
+              preview,
+              maxLines: 4,
+              style: Theme.of(dialogContext).textTheme.bodySmall,
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(t.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(t.add),
+          ),
+        ],
+      ),
+    );
+    return ok == true;
   }
 
   @override

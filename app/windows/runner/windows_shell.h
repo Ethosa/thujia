@@ -10,7 +10,9 @@
 #include <flutter/method_channel.h>
 #include <flutter/method_result.h>
 
+#include <deque>
 #include <memory>
+#include <mutex>
 #include <string>
 
 class Win32Window;
@@ -56,6 +58,9 @@ class WindowsShell {
   void RequestQuit();
   void ForceQuit();
   void ReleaseInstanceMutex();
+  void StartForwardServer();
+  void DrainForwarded();
+  bool AdoptProcess(DWORD pid);
   bool RestartAsAdmin(bool connect);
   NOTIFYICONDATAW TrayIconData(UINT extra_flags) const;
   void PurgeTrayIcon();
@@ -79,6 +84,13 @@ class WindowsShell {
       std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
 
   HANDLE mutex_ = nullptr;
+  // Kill-on-close job for cores/sidecars: they die with this process, even
+  // on a crash. Never closed explicitly; the OS closes it at exit.
+  HANDLE job_ = nullptr;
+  bool forward_started_ = false;
+  std::mutex forward_mutex_;
+  std::deque<std::wstring> forwarded_;
+  UINT forward_msg_ = WM_APP + 2;
   Win32Window* window_ = nullptr;
   HWND hwnd_ = nullptr;
   UINT tray_callback_ = WM_APP + 1;

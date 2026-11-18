@@ -116,6 +116,7 @@ class _VpnMasteryAppState extends State<VpnMasteryApp> {
           );
         }
         return PendingActionBinder(
+          navigatorKey: _navKey,
           child: WindowsShellBinder(child: AppLockGate(child: wrapped)),
         );
       },

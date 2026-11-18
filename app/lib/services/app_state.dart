@@ -333,6 +333,10 @@ class AppState extends ChangeNotifier {
   static const _networkReadyPoll = Duration(milliseconds: 400);
   var _tunnelGen = 0;
 
+  /// Set when the user stops the tunnel; a `connected` that arrives shortly
+  /// after (native start raced the stop) is torn down again.
+  DateTime? _userStopAt;
+
   bool get reconnecting =>
       vpnStatus == VpnUiStatus.connecting &&
       (_reconnectAttempts > 0 || _reconnectTimer != null);
@@ -1346,6 +1350,15 @@ class AppState extends ChangeNotifier {
     } else {
       switch (status) {
         case 'connected':
+          final stoppedAt = _userStopAt;
+          if (!_wantTunnel &&
+              stoppedAt != null &&
+              DateTime.now().difference(stoppedAt) <
+                  const Duration(seconds: 10)) {
+            // Native start finished after the user pressed stop.
+            unawaited(_bridge.stop());
+            break;
+          }
           if (_smartVerifyPending) {
             _suppressDisconnectStatus = false;
             _connectivityTimer?.cancel();
@@ -3407,6 +3420,9 @@ class AppState extends ChangeNotifier {
 
   Future<void> _reconnectAfterSelect() async {
     final gen = ++_selectGen;
+    // A pending auto-reconnect would race this switch with a second connect.
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
     lastError = null;
     _suppressDisconnectStatus = true;
     vpnStatus = VpnUiStatus.connecting;
@@ -4621,8 +4637,15 @@ class AppState extends ChangeNotifier {
 
     lastError = null;
     _wantTunnel = true;
+    _userStopAt = null;
+    // disconnect() bumps _tunnelGen: every await below re-checks it so a
+    // cancelled connect never starts (or leaves running) a tunnel.
+    final gen = _tunnelGen;
+    bool cancelled() => gen != _tunnelGen || !_wantTunnel;
     _syncDesktopNetWatch();
     if (!keepConnectingUi) {
+      _reconnectTimer?.cancel();
+      _reconnectTimer = null;
       _reconnectAttempts = 0;
       vpnStatus = VpnUiStatus.connecting;
       notifyListeners();
@@ -4643,7 +4666,9 @@ class AppState extends ChangeNotifier {
       // Pause through-ping across the route change. Probe ports already sit
       // beside the live tunnel, so the same batch continues after settle.
       await _pausePingForRoute();
+      if (cancelled()) return;
       final ok = await _bridge.prepare();
+      if (cancelled()) return;
       if (!ok) {
         _clearConnectWatchdog();
         _clearTrafficProof();
@@ -4664,6 +4689,7 @@ class AppState extends ChangeNotifier {
       notifyListeners();
       await AdblockCatalog.loadAsset();
       await GeodataCatalog.ensureInstalled();
+      if (cancelled()) return;
       final policy = routePolicy;
       RoutePolicy.current = policy;
       final tech = _sessionUseFragment
@@ -4763,6 +4789,7 @@ class AppState extends ChangeNotifier {
             'ads=${policy.adblockDomains.length}',
       );
       await _bridge.appendDiagLog(tag: 'connect', message: _proofMarker);
+      if (cancelled()) return;
       await _bridge.start(
         configJson: configJson,
         title: DisplayLabels.node(profile, unnamed: t.unnamedServer),
@@ -4771,6 +4798,11 @@ class AppState extends ChangeNotifier {
         stopLabel: t.disconnect,
         subtext: core.label,
       );
+      if (cancelled()) {
+        // The user stopped while the native side was starting.
+        await _bridge.stop();
+        return;
+      }
       activeCore = core;
       final live = connectTrace;
       connectTrace = live
@@ -4792,6 +4824,8 @@ class AppState extends ChangeNotifier {
         level: 'E',
         message: 'connect failed: $e',
       );
+      // Cancelled by the user: no error banner, no alert.
+      if (cancelled()) return;
       if (_needsAdminElevation(e)) {
         if (!await WindowsHost.isElevated() && await _requestAdminRestart()) {
           return;
@@ -5621,6 +5655,7 @@ class AppState extends ChangeNotifier {
   Future<void> _disconnectBody({bool keepError = false}) async {
     _tunnelGen++;
     _wantTunnel = false;
+    _userStopAt = DateTime.now();
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
     _reconnectAttempts = 0;

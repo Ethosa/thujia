@@ -230,6 +230,18 @@ class WindowsHost {
     }
   }
 
+  /// Puts a child process into the app's kill-on-close job object, so it
+  /// cannot outlive the app (crash, Task Manager kill, logoff).
+  static Future<bool> adoptProcess(int pid) async {
+    if (!_windows) return false;
+    try {
+      final v = await _methods.invokeMethod<bool>('adoptProcess', pid);
+      return v ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<bool> isElevated() async {
     if (!_windows) return false;
     try {
