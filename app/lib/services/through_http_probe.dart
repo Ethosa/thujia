@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:vpn_mastery/features/subscription/socks_http_bridge.dart';
+import 'package:vpn_mastery/services/local_proxy_auth.dart';
 import 'package:vpn_mastery/services/ping_service.dart';
 import 'package:vpn_mastery/services/speed_probe.dart';
 import 'package:vpn_mastery/services/through_probe_result.dart';
@@ -20,7 +22,7 @@ Future<ThroughProbeResult> probeThroughLocalHttp({
     measureLatency: measureLatency,
     measureSpeed: measureSpeed,
     timeout: timeout,
-    findProxy: (_) => 'PROXY 127.0.0.1:$listenPort',
+    findProxy: (_) => LocalProxyAuth.httpProxyDirective(listenPort),
   );
 }
 
@@ -126,13 +128,30 @@ Future<int?> probeHttpStatus(
   }
 }
 
-/// Public IP via the OS default route (live TUN when connected).
+/// Public IP via the OS default route (live TUN when connected), or through
+/// the tunnel's local SOCKS5 [socksPort]: on Android this app is excluded
+/// from its own VPN, so the default route showed the real IP.
 Future<String?> fetchPublicIp({
   Duration timeout = const Duration(seconds: 6),
+  int? socksPort,
 }) async {
+  if (socksPort != null) {
+    try {
+      return await withSocksHttpBridge(
+        socksPort,
+        (proxy) => _fetchPublicIp(timeout, 'PROXY 127.0.0.1:$proxy'),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+  return _fetchPublicIp(timeout, 'DIRECT');
+}
+
+Future<String?> _fetchPublicIp(Duration timeout, String route) async {
   final client = HttpClient();
   client.connectionTimeout = timeout;
-  client.findProxy = (_) => 'DIRECT';
+  client.findProxy = (_) => route;
   try {
     final req = await client
         .getUrl(Uri.parse('https://api.ipify.org'))

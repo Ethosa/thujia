@@ -55,6 +55,7 @@ import 'package:vpn_mastery/services/tun_tech_options.dart';
 import 'package:vpn_mastery/theme/app_palette.dart';
 import 'package:vpn_mastery/utils/country_code.dart';
 import 'package:vpn_mastery/utils/display_labels.dart';
+import 'package:vpn_mastery/services/local_proxy_auth.dart';
 import 'package:vpn_mastery/utils/traffic_format.dart';
 import 'package:vpn_mastery/widgets/desktop_metrics.dart';
 import 'package:vpn_mastery/widgets/ui_feedback.dart';
@@ -76,6 +77,17 @@ extension SubRefreshIntervalX on SubRefreshInterval {
 
   static SubRefreshInterval fromPrefs(String? raw) => SubRefreshInterval.values
       .firstWhere((e) => e.name == raw, orElse: () => SubRefreshInterval.off);
+}
+
+/// How old a subscription may get before auto-refresh: the user's setting
+/// wins; with it off, the panel's `Profile-Update-Interval`; else never.
+Duration? subscriptionRefreshAge({
+  required Duration userSetting,
+  required int? panelHours,
+}) {
+  if (userSetting > Duration.zero) return userSetting;
+  if (panelHours != null && panelHours > 0) return Duration(hours: panelHours);
+  return null;
 }
 
 enum LatencyFilter { all, lt100, lt200, lt300, alive, dead }
@@ -286,6 +298,7 @@ class AppState extends ChangeNotifier {
   Timer? _pingUiTimer;
   Timer? _autoPingTimer;
   Timer? _subRefreshTimer;
+  Timer? _subCatchUpTimer;
   Timer? _trafficTimer;
   Timer? _reconnectTimer;
   Timer? _reconnectStableTimer;
@@ -702,6 +715,7 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> load() async {
+    await LocalProxyAuth.load();
     final prefs = await SharedPreferences.getInstance();
     smartConnect = prefs.getBool('smartConnect') ?? false;
     final countryModeRaw = prefs.getString('smartCountryMode');
@@ -933,6 +947,11 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     _syncAutoPingTimer();
     _syncSubRefreshTimer();
+    // Catch up on stale subscriptions once launch auto-connect has settled.
+    _subCatchUpTimer?.cancel();
+    _subCatchUpTimer = Timer(const Duration(seconds: 30), () {
+      unawaited(_maybeRefreshSubscriptions());
+    });
 
     if (!_booted) {
       _booted = true;
@@ -2351,19 +2370,22 @@ class AppState extends ChangeNotifier {
 
   void _syncSubRefreshTimer() {
     _subRefreshTimer?.cancel();
-    _subRefreshTimer = null;
-    if (subRefreshInterval == SubRefreshInterval.off) return;
+    // Always ticking: with the setting off, subscriptions still follow the
+    // interval their panel asks for (Profile-Update-Interval).
     _subRefreshTimer = Timer.periodic(const Duration(minutes: 15), (_) {
       unawaited(_maybeRefreshSubscriptions());
     });
   }
 
   Future<void> _maybeRefreshSubscriptions() async {
-    final maxAge = subRefreshInterval.duration;
-    if (maxAge == Duration.zero) return;
     if (busy || vpnStatus == VpnUiStatus.connecting) return;
     for (final s in List.of(subscriptions)) {
       if (s.isLocal) continue;
+      final maxAge = subscriptionRefreshAge(
+        userSetting: subRefreshInterval.duration,
+        panelHours: s.updateIntervalHours,
+      );
+      if (maxAge == null) continue;
       final updated = s.updatedAt;
       if (updated != null && DateTime.now().difference(updated) < maxAge) {
         continue;
@@ -2392,7 +2414,7 @@ class AppState extends ChangeNotifier {
     exitIpChecking = true;
     notifyListeners();
     try {
-      final ip = await fetchPublicIp();
+      final ip = await fetchPublicIp(socksPort: _appBypassSocksPort());
       if (vpnStatus != VpnUiStatus.connected) return;
       exitIp = ip;
     } finally {
@@ -3166,6 +3188,7 @@ class AppState extends ChangeNotifier {
         if (fetched.userinfo != null) {
           subscriptions[idx].userinfo = fetched.userinfo;
         }
+        subscriptions[idx].updateIntervalHours = fetched.updateIntervalHours;
         if (name != null && name.trim().isNotEmpty) {
           subscriptions[idx].name = name.trim();
         }
@@ -3180,6 +3203,7 @@ class AppState extends ChangeNotifier {
           profiles: parsed,
           updatedAt: DateTime.now(),
           userinfo: fetched.userinfo,
+          updateIntervalHours: fetched.updateIntervalHours,
         );
         subscriptions = [...subscriptions, sub];
         activeSubscriptionId = sub.id;
@@ -3209,6 +3233,17 @@ class AppState extends ChangeNotifier {
     return _fetcher.fetch(url, tunnelSocksPort: port);
   }
 
+  /// Local SOCKS of the live tunnel when this app's own traffic does not go
+  /// through it (Android services exclude the app; AWG/TrustTunnel do not
+  /// and have no SOCKS, so the default route is already the tunnel).
+  int? _appBypassSocksPort() {
+    if (isDesktopHost || vpnStatus != VpnUiStatus.connected) return null;
+    final core = activeCore;
+    final profile = selectedProfile;
+    if (core == null || profile == null) return null;
+    return liveSocksPort(core, profile);
+  }
+
   Future<void> refreshSubscription(String id) async {
     final sub = subscriptions.where((s) => s.id == id).firstOrNull;
     if (sub == null) return;
@@ -3226,6 +3261,7 @@ class AppState extends ChangeNotifier {
       _keepLiveProfile(sub, live);
       sub.updatedAt = DateTime.now();
       if (fetched.userinfo != null) sub.userinfo = fetched.userinfo;
+      sub.updateIntervalHours = fetched.updateIntervalHours;
       if (activeSubscriptionId == id) {
         _fixSelection(retainIfMissing: _tunnelHeld);
       }
@@ -3567,7 +3603,11 @@ class AppState extends ChangeNotifier {
             coreId: PingService.isAmneziaWg(profile) ? 'awg' : 'singbox',
             configJson: '{}',
             url: url,
-            listenPort: 0,
+            // Android excludes this app from the libbox VPN: the default
+            // route would measure the bare network, so use the mixed inbound.
+            listenPort: !isDesktopHost && activeCore == VpnCoreId.singbox
+                ? SingboxConfigBuilder.mixedListenPort
+                : 0,
             measureSpeed: measureServerSpeed,
             measureLatency: true,
             useLiveInbound: true,
@@ -4722,7 +4762,7 @@ class AppState extends ChangeNotifier {
           ? tunTech.copyWith(useFragment: true)
           : tunTech;
       TunTechOptions.current = tech;
-      final configJson = switch (core) {
+      final builtConfig = switch (core) {
         VpnCoreId.xray => XrayConfigBuilder.build(
           profile,
           bypassMode: bypassMode,
@@ -4798,6 +4838,8 @@ class AppState extends ChangeNotifier {
               : null,
         ),
       };
+      // Android: lock the loopback inbounds so other apps cannot use them.
+      final configJson = LocalProxyAuth.apply(core, builtConfig);
       _proofMarker =
           'traffic-proof ${DateTime.now().millisecondsSinceEpoch} ${core.wireName}';
       final via = UriParsers.effectiveOutbound(profile);
@@ -5753,6 +5795,7 @@ class AppState extends ChangeNotifier {
     _pingUiTimer?.cancel();
     _pingTickTimer?.cancel();
     _autoPingTimer?.cancel();
+    _subCatchUpTimer?.cancel();
     _subRefreshTimer?.cancel();
     _trafficTimer?.cancel();
     _reconnectTimer?.cancel();

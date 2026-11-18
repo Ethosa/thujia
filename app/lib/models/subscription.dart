@@ -25,6 +25,7 @@ class Subscription {
     this.userinfo,
     this.mirrors = const [],
     this.smartQuota = 100,
+    this.updateIntervalHours,
   });
 
   final String id;
@@ -35,6 +36,9 @@ class Subscription {
   SubscriptionUserinfo? userinfo;
   List<String> mirrors;
   int smartQuota;
+
+  /// Refresh period the panel asked for (`Profile-Update-Interval`).
+  int? updateIntervalHours;
 
   /// Manual collection of share links (not refreshed from a remote URL).
   bool isLocal;
@@ -72,6 +76,7 @@ class Subscription {
         'isLocal': isLocal,
         'mirrors': mirrors,
         'smartQuota': smartQuota,
+        if (updateIntervalHours != null) 'updateIntervalHours': updateIntervalHours,
         if (userinfo != null) 'userinfo': userinfo!.toJson(),
       };
 
@@ -98,5 +103,7 @@ class Subscription {
             .whereType<String>()
             .toList(),
         smartQuota: (json['smartQuota'] as num?)?.toInt().clamp(0, 100).toInt() ?? 100,
+        updateIntervalHours:
+            (json['updateIntervalHours'] as num?)?.toInt().clamp(1, 720).toInt(),
       );
 }

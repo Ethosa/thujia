@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:vpn_mastery/services/local_proxy_auth.dart';
+
 /// Runs [body] with a throwaway local HTTP proxy that forwards every request
 /// through the SOCKS5 port [socksPort] (no auth).
 ///
@@ -176,10 +178,16 @@ Future<_Upstream> _socksOpen(int socksPort, String host, int port) async {
   }
 
   try {
-    sock.add(const [0x05, 0x01, 0x00]);
+    final auth = LocalProxyAuth.current;
+    sock.add(socks5Greeting(auth));
     final greet = await read(2);
-    if (greet[0] != 0x05 || greet[1] != 0x00) {
-      throw const SocketException('SOCKS5: no-auth refused');
+    if (greet[0] != 0x05) throw const SocketException('SOCKS5: bad greeting');
+    if (greet[1] == 0x02 && auth != null) {
+      sock.add(socks5UserPassRequest(auth));
+      final ok = await read(2);
+      if (ok[1] != 0x00) throw const SocketException('SOCKS5: auth rejected');
+    } else if (greet[1] != 0x00) {
+      throw const SocketException('SOCKS5: no acceptable auth method');
     }
     final name = utf8.encode(host);
     if (name.isEmpty || name.length > 255) {

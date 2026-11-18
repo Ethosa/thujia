@@ -4,6 +4,7 @@ import 'package:vpn_mastery/platform/vpn_engine.dart';
 import 'package:vpn_mastery/platform/vpn_types.dart';
 import 'package:vpn_mastery/utils/diag_log_tail.dart';
 import 'package:vpn_mastery/services/ping_service.dart';
+import 'package:vpn_mastery/services/local_proxy_auth.dart';
 import 'package:vpn_mastery/services/through_http_probe.dart';
 import 'package:vpn_mastery/services/through_probe_result.dart';
 
@@ -319,6 +320,10 @@ class AndroidVpnEngine implements VpnEngine {
             'url': probeUrl,
             'socksPort': socksPort,
             'useLiveSocks': useLiveSocks,
+            if (useLiveSocks && LocalProxyAuth.current != null) ...{
+              'proxyUser': LocalProxyAuth.current!.username,
+              'proxyPass': LocalProxyAuth.current!.password,
+            },
             'measureSpeed': measureSpeed,
             'measureLatency': measureLatency,
           })

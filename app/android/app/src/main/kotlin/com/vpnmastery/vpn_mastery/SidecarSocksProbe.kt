@@ -15,9 +15,15 @@ import javax.net.ssl.SSLSocket
 object SidecarSocksProbe {
     private const val TAG = "SidecarProbe"
 
-    fun liveProbe(url: String, socksPort: Int, measureSpeed: Boolean = false): Pair<Int?, Double?> {
+    fun liveProbe(
+        url: String,
+        socksPort: Int,
+        measureSpeed: Boolean = false,
+        auth: LocalProxyAuth? = null,
+    ): Pair<Int?, Double?> {
+        LocalProxyAuth.useForJavaSocks(auth)
         val ms = runCatching {
-            socks5HttpMs(url, socksPort) ?: socksHttpHeadMs(url, socksPort)
+            socks5HttpMs(url, socksPort, auth) ?: socksHttpHeadMs(url, socksPort)
         }.getOrNull()
         val mbps = if (measureSpeed && ms != null) socksDownloadMbps(socksPort) else null
         return ms to mbps
@@ -279,7 +285,7 @@ object SidecarSocksProbe {
         throw IllegalStateException("SOCKS :$port not ready: ${last?.message}")
     }
 
-    private fun socks5HttpMs(urlText: String, socksPort: Int): Int? {
+    private fun socks5HttpMs(urlText: String, socksPort: Int, auth: LocalProxyAuth? = null): Int? {
         val url = URL(urlText)
         val host = url.host ?: return null
         val path = buildString {
@@ -299,11 +305,29 @@ object SidecarSocksProbe {
             raw.soTimeout = 4000
             val out = raw.getOutputStream()
             val inp = raw.getInputStream()
-            out.write(byteArrayOf(0x05, 0x01, 0x00))
+            // Offer user/pass too: the live Xray/sing-box/mihomo inbound has it.
+            out.write(if (auth == null) byteArrayOf(0x05, 0x01, 0x00) else byteArrayOf(0x05, 0x02, 0x00, 0x02))
             out.flush()
             val greet = ByteArray(2)
-            if (readFully(inp, greet) != 2 || greet[0] != 0x05.toByte() || greet[1] != 0x00.toByte()) {
-                return null
+            if (readFully(inp, greet) != 2 || greet[0] != 0x05.toByte()) return null
+            when (greet[1].toInt() and 0xff) {
+                0x00 -> Unit
+                0x02 -> {
+                    if (auth == null) return null
+                    val u = auth.username.toByteArray(Charsets.UTF_8)
+                    val p = auth.password.toByteArray(Charsets.UTF_8)
+                    val sub = ByteArrayOutputStream()
+                    sub.write(0x01)
+                    sub.write(u.size)
+                    sub.write(u)
+                    sub.write(p.size)
+                    sub.write(p)
+                    out.write(sub.toByteArray())
+                    out.flush()
+                    val ok = ByteArray(2)
+                    if (readFully(inp, ok) != 2 || ok[1] != 0x00.toByte()) return null
+                }
+                else -> return null
             }
             val hb = host.toByteArray(Charsets.US_ASCII)
             val req = ByteArrayOutputStream()

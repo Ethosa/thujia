@@ -11,6 +11,7 @@ import 'package:vpn_mastery/features/vpn/trusttunnel_config.dart';
 import 'package:vpn_mastery/features/vpn/xray_config.dart';
 import 'package:vpn_mastery/models/profile.dart';
 import 'package:vpn_mastery/platform/host.dart';
+import 'package:vpn_mastery/services/local_proxy_auth.dart';
 import 'package:vpn_mastery/services/smart_connect/captive.dart';
 import 'package:vpn_mastery/services/speed_probe.dart';
 
@@ -228,9 +229,7 @@ Future<int?> socks5HttpRequestMs({
   sock.readEventsEnabled = true;
   sock.writeEventsEnabled = false;
   try {
-    await _writeAll(sock, const [0x05, 0x01, 0x00], timeout);
-    final greet = await _readExact(sock, 2, timeout);
-    if (greet[0] != 0x05 || greet[1] != 0x00) return null;
+    if (!await _socks5Auth(sock, timeout)) return null;
     final name = utf8.encode(host);
     if (name.length > 255) return null;
     await _writeAll(sock, [
@@ -291,6 +290,19 @@ Future<int?> socks5HttpRequestMs({
 }
 
 /// Download [SpeedProbe.probeUrl] through SOCKS5 (sidecar / live SOCKS).
+/// Method negotiation (+ RFC 1929 when the live inbound asks for it).
+Future<bool> _socks5Auth(RawSocket sock, Duration timeout) async {
+  final auth = LocalProxyAuth.current;
+  await _writeAll(sock, socks5Greeting(auth), timeout);
+  final greet = await _readExact(sock, 2, timeout);
+  if (greet[0] != 0x05) return false;
+  if (greet[1] == 0x00) return true;
+  if (greet[1] != 0x02 || auth == null) return false;
+  await _writeAll(sock, socks5UserPassRequest(auth), timeout);
+  final ok = await _readExact(sock, 2, timeout);
+  return ok[1] == 0x00;
+}
+
 Future<double?> socks5HttpDownloadMbps({
   required String proxyHost,
   required int proxyPort,
@@ -303,9 +315,7 @@ Future<double?> socks5HttpDownloadMbps({
   sock.readEventsEnabled = true;
   sock.writeEventsEnabled = false;
   try {
-    await _writeAll(sock, const [0x05, 0x01, 0x00], timeout);
-    final greet = await _readExact(sock, 2, timeout);
-    if (greet[0] != 0x05 || greet[1] != 0x00) return null;
+    if (!await _socks5Auth(sock, timeout)) return null;
     final name = utf8.encode(host);
     await _writeAll(sock, [
       0x05,

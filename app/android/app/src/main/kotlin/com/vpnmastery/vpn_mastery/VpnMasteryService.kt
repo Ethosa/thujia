@@ -114,6 +114,7 @@ open class VpnMasteryService : VpnService(), LibboxPlatformDefaults {
     private var verboseLibbox = false
     @Volatile
     private var hevLogLevel = "warn"
+    @Volatile private var hevAuth: LocalProxyAuth? = null
     private var defaultNetwork: Network? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     @Volatile
@@ -183,6 +184,7 @@ open class VpnMasteryService : VpnService(), LibboxPlatformDefaults {
         protectFailCount = 0
         verboseLibbox = ThujiaMeta.verboseLibbox(config)
         hevLogLevel = ThujiaMeta.hevLogLevel(config)
+        hevAuth = LocalProxyAuth.fromConfig(config)
         DiagLog.writeHeader(
             this,
             mapOf(
@@ -494,6 +496,7 @@ open class VpnMasteryService : VpnService(), LibboxPlatformDefaults {
             appendLine("  port: $HEV_SOCKS_PORT")
             appendLine("  address: 127.0.0.1")
             appendLine("  udp: 'udp'")
+            append(LocalProxyAuth.hevYamlLines(hevAuth))
             appendLine("misc:")
             appendLine("  task-stack-size: 86016")
             appendLine("  tcp-buffer-size: 65536")

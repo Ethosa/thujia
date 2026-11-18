@@ -64,6 +64,7 @@ abstract class BinaryHevVpnService : VpnService() {
     @Volatile private var coreRunning = false
     @Volatile private var hevRunning = false
     @Volatile private var hevLogLevel = "warn"
+    @Volatile private var hevAuth: LocalProxyAuth? = null
     @Volatile private var sessionGen = 0
     @Volatile private var status: String = "disconnected"
     @Volatile private var socksOnly = false
@@ -112,6 +113,7 @@ abstract class BinaryHevVpnService : VpnService() {
         val gen = ++sessionGen
         emit("connecting")
         hevLogLevel = ThujiaMeta.hevLogLevel(config)
+        hevAuth = LocalProxyAuth.fromConfig(config)
         DiagLog.writeHeader(
             this,
             mapOf(
@@ -336,6 +338,7 @@ abstract class BinaryHevVpnService : VpnService() {
             appendLine("  port: $socksPort")
             appendLine("  address: 127.0.0.1")
             appendLine("  udp: 'udp'")
+            append(LocalProxyAuth.hevYamlLines(hevAuth))
             appendLine("misc:")
             appendLine("  task-stack-size: 86016")
             appendLine("  tcp-buffer-size: 65536")

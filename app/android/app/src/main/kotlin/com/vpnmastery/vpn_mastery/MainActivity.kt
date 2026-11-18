@@ -461,7 +461,15 @@ class MainActivity : FlutterFragmentActivity() {
                         }
                         Thread {
                             val pair = if (useLive) {
-                                SidecarSocksProbe.liveProbe(url, socksPort, measureSpeed)
+                                SidecarSocksProbe.liveProbe(
+                                    url,
+                                    socksPort,
+                                    measureSpeed,
+                                    LocalProxyAuth.of(
+                                        call.argument<String>("proxyUser"),
+                                        call.argument<String>("proxyPass"),
+                                    ),
+                                )
                             } else {
                                 SidecarSocksProbe.probe(
                                     this, coreId, config, socksPort, url, measureSpeed,

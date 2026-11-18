@@ -9,13 +9,21 @@ import 'package:vpn_mastery/features/subscription/socks_http_bridge.dart';
 import 'package:vpn_mastery/features/subscription/subscription_userinfo.dart';
 
 class SubscriptionFetchResult {
-  const SubscriptionFetchResult({required this.body, this.userinfo, this.title});
+  const SubscriptionFetchResult({
+    required this.body,
+    this.userinfo,
+    this.title,
+    this.updateIntervalHours,
+  });
 
   final String body;
   final SubscriptionUserinfo? userinfo;
 
   /// `Profile-Title` header (plain or `base64:`), if the panel sent one.
   final String? title;
+
+  /// `Profile-Update-Interval` (hours) the panel asks clients to refresh at.
+  final int? updateIntervalHours;
 }
 
 class SubscriptionFetcher {
@@ -71,6 +79,9 @@ class SubscriptionFetcher {
           _header(response.headers, 'subscription-userinfo'),
         ),
         title: decodeProfileTitle(_header(response.headers, 'profile-title')),
+        updateIntervalHours: parseUpdateInterval(
+          _header(response.headers, 'profile-update-interval'),
+        ),
       );
     } finally {
       if (own) client.close();
@@ -120,6 +131,13 @@ class SubscriptionFetcher {
     var text = utf8.decode(bytes, allowMalformed: true);
     if (text.startsWith('﻿')) text = text.substring(1);
     return text;
+  }
+
+  /// Whole hours, 1 h to 30 days; anything else is ignored.
+  static int? parseUpdateInterval(String? raw) {
+    final v = double.tryParse(raw?.trim() ?? '');
+    if (v == null || !v.isFinite || v <= 0) return null;
+    return v.ceil().clamp(1, 720);
   }
 
   static String? decodeProfileTitle(String? raw) {

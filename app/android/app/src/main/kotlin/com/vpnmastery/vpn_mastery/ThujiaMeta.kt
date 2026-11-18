@@ -9,6 +9,7 @@ object ThujiaMeta {
         "_thujia_trace",
         "_thujia_route",
         "_thujia_path",
+        LocalProxyAuth.META_KEY,
     )
 
     fun stripClientKeys(json: JSONObject): JSONObject {

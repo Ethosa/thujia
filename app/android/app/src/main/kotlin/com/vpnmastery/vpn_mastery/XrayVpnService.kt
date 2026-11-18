@@ -89,6 +89,7 @@ class XrayVpnService : VpnService() {
     private var hevRunning = false
     @Volatile
     private var hevLogLevel = "warn"
+    @Volatile private var hevAuth: LocalProxyAuth? = null
     private val protectOk = AtomicInteger(0)
     private val protectFail = AtomicInteger(0)
     /** Bumps on every START/STOP so a stale executor job cannot touch a newer TUN. */
@@ -160,6 +161,7 @@ class XrayVpnService : VpnService() {
         val gen = ++sessionGen
         emit("connecting")
         hevLogLevel = ThujiaMeta.hevLogLevel(config)
+        hevAuth = LocalProxyAuth.fromConfig(config)
         DiagLog.writeHeader(
             this,
             mapOf(
@@ -281,6 +283,7 @@ class XrayVpnService : VpnService() {
             appendLine("  port: $SOCKS_PORT")
             appendLine("  address: 127.0.0.1")
             appendLine("  udp: 'udp'")
+            append(LocalProxyAuth.hevYamlLines(hevAuth))
             appendLine("misc:")
             appendLine("  task-stack-size: 86016")
             appendLine("  tcp-buffer-size: 65536")
