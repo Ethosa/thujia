@@ -1,13 +1,13 @@
 diff --git a/cmd/internal/build_libbox/main.go b/cmd/internal/build_libbox/main.go
-index c128216..eccf138 100644
+index 5b2d9e2..b8ddd84 100644
 --- a/cmd/internal/build_libbox/main.go
 +++ b/cmd/internal/build_libbox/main.go
 @@ -63,10 +63,10 @@ func init() {
- 	sharedFlags = append(sharedFlags, "-ldflags", "-X github.com/sagernet/sing-box/constant.Version="+currentTag+" -X internal/godebug.defaultGODEBUG=multipathtcp=0 -s -w -buildid=  -checklinkname=0")
- 	debugFlags = append(debugFlags, "-ldflags", "-X github.com/sagernet/sing-box/constant.Version="+currentTag+" -X internal/godebug.defaultGODEBUG=multipathtcp=0 -checklinkname=0")
+ 	sharedFlags = append(sharedFlags, "-ldflags", build_shared.LinkerFlags(currentTag, false))
+ 	debugFlags = append(debugFlags, "-ldflags", build_shared.LinkerFlags(currentTag, true))
  
--	sharedTags = append(sharedTags, "with_gvisor", "with_quic", "with_wireguard", "with_utls", "with_naive_outbound", "with_clash_api", "badlinkname", "tfogo_checklinkname0")
-+	// Slim tag set for vpn_mastery / Thujia (no Tailscale/OpenVPN/USBIP).
+-	sharedTags = append(sharedTags, "with_gvisor", "with_quic", "with_wireguard", "with_utls", "with_naive_outbound", "with_clash_api", "with_usbip", "with_openvpn", "with_openconnect", "badlinkname", "tfogo_checklinkname0")
++	// Slim tag set for vpn_mastery / Thujia (no Tailscale/OpenVPN/OpenConnect/USBIP).
 +	// with_naive_outbound needs CGO + Android NDK (cronet).
 +	sharedTags = append(sharedTags, "with_gvisor", "with_quic", "with_wireguard", "with_utls", "with_naive_outbound", "with_clash_api", "with_low_memory", "badlinkname", "tfogo_checklinkname0")
  	darwinTags = append(darwinTags, "with_dhcp", "grpcnotrace")
@@ -57,18 +57,17 @@ index c3089a6..1811df5 100644
 +	V2RayTransportTypeXHTTP       = "xhttp"
  )
 diff --git a/option/v2ray_transport.go b/option/v2ray_transport.go
-index 68c2385..bf81759 100644
+index 8788151..2858193 100644
 --- a/option/v2ray_transport.go
 +++ b/option/v2ray_transport.go
-@@ -2,6 +2,7 @@ package option
+@@ -12,12 +12,13 @@ import (
+ )
  
- import (
- 	C "github.com/sagernet/sing-box/constant"
-+	"github.com/sagernet/sing/common/byteformats"
- 	E "github.com/sagernet/sing/common/exceptions"
- 	"github.com/sagernet/sing/common/json"
- 	"github.com/sagernet/sing/common/json/badjson"
-@@ -15,6 +16,7 @@ type _V2RayTransportOptions struct {
+ type _V2RayTransportOptions struct {
+-	Type               string                  `json:"type" enum:"http,ws,quic,grpc,httpupgrade"`
++	Type               string                  `json:"type" enum:"http,ws,quic,grpc,httpupgrade,xhttp"`
+ 	HTTPOptions        V2RayHTTPOptions        `json:"-"`
+ 	WebsocketOptions   V2RayWebsocketOptions   `json:"-"`
  	QUICOptions        V2RayQUICOptions        `json:"-"`
  	GRPCOptions        V2RayGRPCOptions        `json:"-"`
  	HTTPUpgradeOptions V2RayHTTPUpgradeOptions `json:"-"`
@@ -76,7 +75,7 @@ index 68c2385..bf81759 100644
  }
  
  type V2RayTransportOptions _V2RayTransportOptions
-@@ -32,6 +34,8 @@ func (o V2RayTransportOptions) MarshalJSON() ([]byte, error) {
+@@ -35,6 +36,8 @@ func (o V2RayTransportOptions) MarshalJSON() ([]byte, error) {
  		v = o.GRPCOptions
  	case C.V2RayTransportTypeHTTPUpgrade:
  		v = o.HTTPUpgradeOptions
@@ -85,7 +84,7 @@ index 68c2385..bf81759 100644
  	case "":
  		return nil, E.New("missing transport type")
  	default:
-@@ -57,6 +61,8 @@ func (o *V2RayTransportOptions) UnmarshalJSON(bytes []byte) error {
+@@ -60,6 +63,8 @@ func (o *V2RayTransportOptions) UnmarshalJSON(bytes []byte) error {
  		v = &o.GRPCOptions
  	case C.V2RayTransportTypeHTTPUpgrade:
  		v = &o.HTTPUpgradeOptions
@@ -94,30 +93,15 @@ index 68c2385..bf81759 100644
  	default:
  		return E.New("unknown transport type: " + o.Type)
  	}
-@@ -85,6 +91,22 @@ type V2RayWebsocketOptions struct {
- 
- type V2RayQUICOptions struct{}
- 
-+// HTTP2Options and QUICOptions are kept local on the 1.13 branch for the
-+// backported XHTTP HTTP/3 transport.
-+type HTTP2Options struct {
-+	IdleTimeout             badoption.Duration      `json:"idle_timeout,omitempty"`
-+	KeepAlivePeriod         badoption.Duration      `json:"keep_alive_period,omitempty"`
-+	StreamReceiveWindow     byteformats.MemoryBytes `json:"stream_receive_window,omitempty"`
-+	ConnectionReceiveWindow byteformats.MemoryBytes `json:"connection_receive_window,omitempty"`
-+	MaxConcurrentStreams    int                     `json:"max_concurrent_streams,omitempty"`
-+}
-+
-+type QUICOptions struct {
-+	HTTP2Options
-+	InitialPacketSize       int  `json:"initial_packet_size,omitempty"`
-+	DisablePathMTUDiscovery bool `json:"disable_path_mtu_discovery,omitempty"`
-+}
-+
- type V2RayGRPCOptions struct {
- 	ServiceName         string             `json:"service_name,omitempty"`
- 	IdleTimeout         badoption.Duration `json:"idle_timeout,omitempty"`
-@@ -98,3 +120,65 @@ type V2RayHTTPUpgradeOptions struct {
+@@ -78,6 +83,7 @@ func (o V2RayTransportOptions) DescribeSchema(builder schema.Builder) (*schema.N
+ 			{Value: C.V2RayTransportTypeQUIC, StructType: reflect.TypeFor[V2RayQUICOptions]()},
+ 			{Value: C.V2RayTransportTypeGRPC, StructType: reflect.TypeFor[V2RayGRPCOptions]()},
+ 			{Value: C.V2RayTransportTypeHTTPUpgrade, StructType: reflect.TypeFor[V2RayHTTPUpgradeOptions]()},
++			{Value: C.V2RayTransportTypeXHTTP, StructType: reflect.TypeFor[V2RayXHTTPOptions]()},
+ 		}, nil)
+ 	})
+ }
+@@ -113,3 +119,65 @@ type V2RayHTTPUpgradeOptions struct {
  	Path    string               `json:"path,omitempty"`
  	Headers badoption.HTTPHeader `json:"headers,omitempty"`
  }
@@ -184,12 +168,11 @@ index 68c2385..bf81759 100644
 +	DownloadSettings     *V2RayXHTTPDownloadSettings `json:"download_settings,omitempty"`
 +}
 diff --git a/release/DEFAULT_BUILD_TAGS_WINDOWS b/release/DEFAULT_BUILD_TAGS_WINDOWS
-index 746827a..fd09618 100644
+index 6a5d4d0..fd09618 100644
 --- a/release/DEFAULT_BUILD_TAGS_WINDOWS
 +++ b/release/DEFAULT_BUILD_TAGS_WINDOWS
 @@ -1 +1 @@
--with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_acme,with_clash_api,with_tailscale,with_ccm,with_ocm,with_naive_outbound,with_purego,badlinkname,tfogo_checklinkname0
-\ No newline at end of file
+-with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_acme,with_clash_api,with_tailscale,with_ccm,with_ocm,with_cloudflared,with_naive_outbound,with_purego,with_usbip,with_openvpn,with_openconnect,badlinkname,tfogo_checklinkname0
 +with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,with_naive_outbound,with_low_memory,with_purego,badlinkname,tfogo_checklinkname0
 \ No newline at end of file
 diff --git a/transport/v2ray/transport.go b/transport/v2ray/transport.go

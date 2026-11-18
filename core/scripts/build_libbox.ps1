@@ -38,6 +38,39 @@ if (-not (Test-Path $bash)) { throw "bash (Git for Windows) is required to run s
 & $bash (Join-Path $Root 'scripts/ci/fetch-sing-box.sh')
 if ($LASTEXITCODE -ne 0) { throw "fetch-sing-box.sh failed ($LASTEXITCODE)" }
 
+# Go on Windows adds the hidden per-drive variable "=E:=E:\..." to a child's
+# environment when it sets cmd.Dir; gomobile then panics with
+# `malformed env var "=E:=..." from input`. Rebuild gomobile with the same
+# pass-through it already applies to os.Environ() entries. Windows-only; CI
+# (Linux) uses the stock binary.
+function Install-PatchedGomobile {
+    param([Parameter(Mandatory = $true)][string]$Version)
+    $modCache = (go env GOMODCACHE).Trim()
+    $src = Join-Path $modCache "github.com\sagernet\gomobile@$Version"
+    if (-not (Test-Path $src)) { throw "gomobile $Version not in module cache ($src)" }
+    $work = Join-Path $env:TEMP "thujia-gomobile-$Version"
+    if (Test-Path $work) { Remove-Item $work -Recurse -Force }
+    Copy-Item $src $work -Recurse
+    Get-ChildItem $work -Recurse | ForEach-Object { $_.Attributes = 'Normal' }
+    $envGo = Join-Path $work 'cmd\gomobile\env.go'
+    $text = [IO.File]::ReadAllText($envGo)
+    $needle = "`tfor _, ev := range kv {`n`t`telem := strings.SplitN(ev, `"=`", 2)"
+    $text = $text -replace "`r`n", "`n"
+    if (-not $text.Contains($needle)) { throw "gomobile env.go layout changed; update Install-PatchedGomobile" }
+    $patched = "`tfor _, ev := range kv {`n`t`tif strings.HasPrefix(ev, `"=`") {`n`t`t`tnew = append(new, ev)`n`t`t`tcontinue`n`t`t}`n`t`telem := strings.SplitN(ev, `"=`", 2)"
+    [IO.File]::WriteAllText($envGo, $text.Replace($needle, $patched))
+    $gobin = (go env GOBIN).Trim()
+    if (-not $gobin) { $gobin = Join-Path (go env GOPATH).Trim() 'bin' }
+    Push-Location $work
+    try {
+        go build -o (Join-Path $gobin 'gomobile.exe') ./cmd/gomobile
+        if ($LASTEXITCODE -ne 0) { throw "patched gomobile build failed" }
+    } finally {
+        Pop-Location
+    }
+    Write-Host "gomobile $Version patched for Windows drive env vars"
+}
+
 $gm = $Versions['GOMOBILE_VERSION']
 Write-Host "Building libbox.aar ($Platform, gomobile $gm)..."
 Push-Location (Join-Path $Root "core\sing-box")
@@ -46,6 +79,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "go install gomobile failed" }
     go install "github.com/sagernet/gomobile/cmd/gobind@$gm"
     if ($LASTEXITCODE -ne 0) { throw "go install gobind failed" }
+    Install-PatchedGomobile -Version $gm
     go run ./cmd/internal/build_libbox -target android -platform $Platform
     if ($LASTEXITCODE -ne 0) { throw "build_libbox failed ($LASTEXITCODE)" }
     $OutDir = Join-Path $Root "app\android\app\libs"

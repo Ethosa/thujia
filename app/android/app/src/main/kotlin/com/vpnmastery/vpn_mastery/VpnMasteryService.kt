@@ -16,7 +16,6 @@ import android.system.OsConstants
 import android.util.Log
 import io.flutter.plugin.common.EventChannel
 import io.nekohasekai.libbox.CommandServer
-import io.nekohasekai.libbox.CommandServerHandler
 import io.nekohasekai.libbox.ConnectionOwner
 import io.nekohasekai.libbox.InterfaceUpdateListener
 import io.nekohasekai.libbox.Libbox
@@ -24,7 +23,6 @@ import io.nekohasekai.libbox.LocalDNSTransport
 import io.nekohasekai.libbox.NetworkInterfaceIterator
 import io.nekohasekai.libbox.Notification as LibboxNotification
 import io.nekohasekai.libbox.OverrideOptions
-import io.nekohasekai.libbox.PlatformInterface
 import io.nekohasekai.libbox.SetupOptions
 import io.nekohasekai.libbox.StringIterator
 import io.nekohasekai.libbox.SystemProxyStatus
@@ -39,7 +37,7 @@ import io.nekohasekai.libbox.NetworkInterface as LibboxNetworkInterface
 import org.amnezia.awg.hevtunnel.TProxyService
 import org.json.JSONObject
 
-open class VpnMasteryService : VpnService(), PlatformInterface, CommandServerHandler {
+open class VpnMasteryService : VpnService(), LibboxPlatformDefaults {
     companion object {
         private val appConnections = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>()
         @Volatile var appAnalysisEnabled = false
@@ -674,11 +672,12 @@ open class VpnMasteryService : VpnService(), PlatformInterface, CommandServerHan
 
         var hasDns = false
         try {
-            val d = options.dnsServerAddress?.value
-            if (!d.isNullOrBlank()) {
-                builder.addDnsServer(d)
-                dnsServers.add(d)
-                hasDns = true
+            options.dnsServerAddress?.forEachString { d ->
+                if (d.isNotBlank()) {
+                    builder.addDnsServer(d)
+                    dnsServers.add(d)
+                    hasDns = true
+                }
             }
         } catch (t: Throwable) {
             DiagLog.w(TAG, "dnsServerAddress read failed: ${t.message}")
@@ -756,8 +755,6 @@ open class VpnMasteryService : VpnService(), PlatformInterface, CommandServerHan
         error?.let { throw it }
         return result
     }
-
-    override fun useProcFS(): Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
 
     override fun findConnectionOwner(
         ipProtocol: Int,
@@ -897,7 +894,6 @@ open class VpnMasteryService : VpnService(), PlatformInterface, CommandServerHan
     override fun readWIFIState(): WIFIState? = null
     override fun localDNSTransport(): LocalDNSTransport? = null
     override fun sendNotification(notification: LibboxNotification?) {}
-    override fun systemCertificates(): StringIterator = AndroidSystemCertificates.iterator()
 
     private fun io.nekohasekai.libbox.RoutePrefixIterator.forEachPrefix(
         block: (io.nekohasekai.libbox.RoutePrefix) -> Unit,

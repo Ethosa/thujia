@@ -10,7 +10,6 @@ import android.os.IBinder
 import android.os.ResultReceiver
 import android.os.SystemClock
 import io.nekohasekai.libbox.CommandServer
-import io.nekohasekai.libbox.CommandServerHandler
 import io.nekohasekai.libbox.ConnectionOwner
 import io.nekohasekai.libbox.InterfaceUpdateListener
 import io.nekohasekai.libbox.Libbox
@@ -18,7 +17,6 @@ import io.nekohasekai.libbox.LocalDNSTransport
 import io.nekohasekai.libbox.NetworkInterfaceIterator
 import io.nekohasekai.libbox.Notification as LibboxNotification
 import io.nekohasekai.libbox.OverrideOptions
-import io.nekohasekai.libbox.PlatformInterface
 import io.nekohasekai.libbox.SetupOptions
 import io.nekohasekai.libbox.StringIterator
 import io.nekohasekai.libbox.SystemProxyStatus
@@ -42,7 +40,7 @@ import java.util.concurrent.TimeUnit
  * [ProbeBoxService] runs the same code in `:probeBox` so libbox (HY2 / WG)
  * can ping while `:probe` holds libXray.
  */
-open class ProbeService : Service(), PlatformInterface, CommandServerHandler {
+open class ProbeService : Service(), LibboxPlatformDefaults {
     companion object {
         const val ACTION_URL_TEST = "com.vpnmastery.vpn_mastery.PROBE_URL_TEST"
         const val ACTION_URL_TEST_BATCH = "com.vpnmastery.vpn_mastery.PROBE_URL_TEST_BATCH"
@@ -619,7 +617,6 @@ open class ProbeService : Service(), PlatformInterface, CommandServerHandler {
     override fun openTun(options: TunOptions): Int {
         throw IllegalStateException("probe has no TUN")
     }
-    override fun useProcFS(): Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
     override fun findConnectionOwner(
         ipProtocol: Int,
         sourceAddress: String,
@@ -638,7 +635,6 @@ open class ProbeService : Service(), PlatformInterface, CommandServerHandler {
     override fun readWIFIState(): WIFIState? = null
     override fun localDNSTransport(): LocalDNSTransport? = null
     override fun sendNotification(notification: LibboxNotification?) {}
-    override fun systemCertificates(): StringIterator = AndroidSystemCertificates.iterator()
 
     private class InterfaceList(
         private val values: List<LibboxNetworkInterface>,
