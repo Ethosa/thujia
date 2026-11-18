@@ -26,7 +26,10 @@ Profile _p(
       'tls': {
         'enabled': true,
         'reality': {'enabled': true, 'public_key': 'x'},
-      },
+      }
+    else
+      // Xray 26 refuses plaintext VLESS/Trojan to public hosts.
+      'tls': {'enabled': true, 'server_name': server},
     ...?outbound,
   };
   return Profile(

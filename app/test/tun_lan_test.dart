@@ -371,7 +371,11 @@ void main() {
               ),
             )
             as Map<String, dynamic>;
-    expect((xray['dns'] as Map)['servers'], contains('tls://8.8.8.8'));
+    // Xray has no DoT client: DoT maps to DoH on the same resolver.
+    expect(
+      (xray['dns'] as Map)['servers'],
+      contains('https://8.8.8.8/dns-query'),
+    );
   });
 
   test('default tech is mtu 1420, udp DNS, warn logs', () {
@@ -519,7 +523,8 @@ void main() {
       rules.any(
         (e) => e is Map && e['action'] == 'hijack-dns' && e['port'] == 853,
       ),
-      isTrue,
+      isFalse,
+      reason: 'DoT is TLS; hijack-dns cannot parse it',
     );
     expect(
       rules.any(

@@ -15,6 +15,8 @@ Profile _profile(ProxyProtocol proto, {Map<String, dynamic>? outbound}) =>
             'type': proto.name,
             'server': 'host.example',
             'server_port': 443,
+            // Xray 26 refuses plaintext VLESS/Trojan to public hosts.
+            'tls': {'enabled': true, 'server_name': 'host.example'},
           },
     );
 

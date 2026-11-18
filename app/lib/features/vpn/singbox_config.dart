@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:vpn_mastery/features/subscription/uri_parsers.dart';
+import 'package:vpn_mastery/features/vpn/singbox_outbound.dart';
 import 'package:vpn_mastery/models/profile.dart';
 import 'package:vpn_mastery/services/adblock_catalog.dart';
 import 'package:vpn_mastery/services/app_bypass.dart';
@@ -36,26 +37,11 @@ class SingboxConfigBuilder {
   }) {
     final policy =
         route ?? RoutePolicy(bypassMode: bypassMode, packages: bypassPackages);
-    final outbound = Map<String, dynamic>.from(
-      outboundOverride ?? UriParsers.effectiveOutbound(profile),
+    final outbound = prepareOutbound(
+      profile,
+      tag: tag,
+      outboundOverride: outboundOverride,
     );
-    outbound['tag'] = tag;
-    normalizeOutbound(outbound, profile);
-    _stripSingboxUnknownReality(outbound);
-    final type = '${outbound['type'] ?? ''}'.toLowerCase();
-    final tlsOff = outbound['tls'];
-    if (type == 'anytls') {
-      // sing-box requires TLS on AnyTLS; never drop it.
-      if (tlsOff is! Map || tlsOff['enabled'] == false) {
-        final server = '${outbound['server'] ?? ''}'.trim();
-        outbound['tls'] = {
-          'enabled': true,
-          if (server.isNotEmpty) 'server_name': server,
-        };
-      }
-    } else if (tlsOff is Map && tlsOff['enabled'] == false) {
-      outbound.remove('tls');
-    }
 
     // Honor libbox TUN never logs `inbound connection` for app TCP (1.0.31–32).
     // Xray / isolated hev on the same device does. Desktop owns TUN itself.
@@ -90,8 +76,9 @@ class SingboxConfigBuilder {
       // works, app TCP never reaches outbound/naive. UDP reject does not need
       // sniff; skip it so TCP hits final:proxy immediately.
       if (!tcpOnly) {'action': 'sniff', 'timeout': '${sniffMs}ms'},
+      // Port 853 is DNS-over-TLS: hijack-dns would parse TLS as plain DNS
+      // and break the app's resolver. Let it go through the proxy.
       {'port': 53, 'action': 'hijack-dns'},
-      {'port': 853, 'action': 'hijack-dns'},
       {'protocol': 'dns', 'action': 'hijack-dns'},
     ];
     if (tech.enableIpv6) {
@@ -141,7 +128,6 @@ class SingboxConfigBuilder {
         'servers': dnsServers(tech),
         'final': 'remote',
         'strategy': tech.dnsStrategy.wireValue,
-        'independent_cache': true,
       },
       'inbounds': [
         tun,
@@ -282,7 +268,6 @@ class SingboxConfigBuilder {
         ],
         'final': 'local',
         'strategy': tech.dnsStrategy.wireValue,
-        'independent_cache': true,
       },
       'inbounds': [tun],
       'outbounds': [
@@ -315,7 +300,6 @@ class SingboxConfigBuilder {
         'rules': [
           // Honor WG: sniff on this path never leaves pre-match (1.0.36).
           {'port': 53, 'action': 'hijack-dns'},
-          {'port': 853, 'action': 'hijack-dns'},
           {'protocol': 'dns', 'action': 'hijack-dns'},
           if (tech.allowLan) {'ip_is_private': true, 'outbound': 'direct'},
         ],
@@ -374,7 +358,6 @@ class SingboxConfigBuilder {
         ],
         'final': 'local',
         'strategy': tech.dnsStrategy.wireValue,
-        'independent_cache': true,
       },
       'inbounds': [
         {
@@ -574,25 +557,11 @@ class SingboxConfigBuilder {
     int listenPort = 18765,
     Map<String, dynamic>? outboundOverride,
   }) {
-    final outbound = Map<String, dynamic>.from(
-      outboundOverride ?? UriParsers.effectiveOutbound(profile),
+    final outbound = prepareOutbound(
+      profile,
+      tag: 'proxy',
+      outboundOverride: outboundOverride,
     );
-    outbound['tag'] = 'proxy';
-    normalizeOutbound(outbound, profile);
-    _stripSingboxUnknownReality(outbound);
-    final probeType = '${outbound['type'] ?? ''}'.toLowerCase();
-    final tlsOff = outbound['tls'];
-    if (probeType == 'anytls') {
-      if (tlsOff is! Map || tlsOff['enabled'] == false) {
-        final server = '${outbound['server'] ?? ''}'.trim();
-        outbound['tls'] = {
-          'enabled': true,
-          if (server.isNotEmpty) 'server_name': server,
-        };
-      }
-    } else if (tlsOff is Map && tlsOff['enabled'] == false) {
-      outbound.remove('tls');
-    }
     final config = <String, dynamic>{
       'log': {'level': 'warn', 'timestamp': true},
       'dns': {
@@ -632,24 +601,24 @@ class SingboxConfigBuilder {
     final outbounds = <Map<String, dynamic>>[];
     final rules = <Map<String, dynamic>>[];
     for (var i = 0; i < profiles.length; i++) {
-      final outbound = Map<String, dynamic>.from(
-        UriParsers.effectiveOutbound(profiles[i]),
-      );
-      outbound['tag'] = 'proxy-$i';
-      normalizeOutbound(outbound, profiles[i]);
-      _stripSingboxUnknownReality(outbound);
-      final probeType = '${outbound['type'] ?? ''}'.toLowerCase();
-      final tlsOff = outbound['tls'];
-      if (probeType == 'anytls') {
-        if (tlsOff is! Map || tlsOff['enabled'] == false) {
-          final server = '${outbound['server'] ?? ''}'.trim();
-          outbound['tls'] = {
-            'enabled': true,
-            if (server.isNotEmpty) 'server_name': server,
-          };
-        }
-      } else if (tlsOff is Map && tlsOff['enabled'] == false) {
-        outbound.remove('tls');
+      final Map<String, dynamic> outbound;
+      try {
+        outbound = prepareOutbound(profiles[i], tag: 'proxy-$i');
+      } on SingboxUnsupported {
+        // Keep the port layout stable: an unsupported profile probes as dead.
+        outbounds.add({'type': 'block', 'tag': 'proxy-$i'});
+        inbounds.add({
+          'type': 'http',
+          'tag': 'http-in-$i',
+          'listen': '127.0.0.1',
+          'listen_port': basePort + i,
+        });
+        rules.add({
+          'inbound': ['http-in-$i'],
+          'action': 'route',
+          'outbound': 'proxy-$i',
+        });
+        continue;
       }
       outbounds.add(outbound);
       inbounds.add({
@@ -795,7 +764,13 @@ class SingboxConfigBuilder {
         }
       }
       if (t == 'grpc' || t == 'xhttp' || t == 'ws' || t == 'httpupgrade') {
-        final alpn = t == 'grpc' ? <String>['h2'] : <String>['h2', 'http/1.1'];
+        // WebSocket / HTTP-upgrade need HTTP/1.1: a server that picks h2 from
+        // ["h2","http/1.1"] answers the Upgrade with a protocol error.
+        final alpn = switch (t) {
+          'grpc' => <String>['h2'],
+          'xhttp' => <String>['h2', 'http/1.1'],
+          _ => <String>['http/1.1'],
+        };
         final tlsRaw = outbound['tls'];
         if (tlsRaw is Map) {
           final tls = Map<String, dynamic>.from(tlsRaw);
@@ -827,19 +802,30 @@ class SingboxConfigBuilder {
     }
   }
 
-  /// Stock sing-box rejects Xray-only REALITY keys (`spider_x`).
-  static void _stripSingboxUnknownReality(Map<String, dynamic> outbound) {
-    final tlsRaw = outbound['tls'];
-    if (tlsRaw is! Map) return;
-    final tls = Map<String, dynamic>.from(tlsRaw);
-    outbound['tls'] = tls;
-    final reality = tls['reality'];
-    if (reality is! Map) return;
-    final r = Map<String, dynamic>.from(reality);
-    r.remove('spider_x');
-    r.remove('spiderX');
-    tls['reality'] = r;
+  /// Profile → sing-box 1.14 outbound: fill gaps ([normalizeOutbound]) and
+  /// keep only fields sing-box declares ([SingboxOutbound.sanitize]); stock
+  /// sing-box rejects any unknown key (`spider_x`, `encryption`, `_thujia_*`).
+  /// Throws [SingboxUnsupported] when the profile needs another core.
+  static Map<String, dynamic> prepareOutbound(
+    Profile profile, {
+    required String tag,
+    Map<String, dynamic>? outboundOverride,
+  }) {
+    final outbound = _deepCopy(
+      outboundOverride ?? UriParsers.effectiveOutbound(profile),
+    );
+    outbound['tag'] = tag;
+    normalizeOutbound(outbound, profile);
+    // WireGuard becomes an `endpoints` entry built field-by-field by
+    // [_wireGuardEndpoint]; it is never emitted as an outbound.
+    if ('${outbound['type'] ?? ''}'.toLowerCase() == 'wireguard') {
+      return outbound;
+    }
+    return SingboxOutbound.sanitize(outbound);
   }
+
+  static Map<String, dynamic> _deepCopy(Map<dynamic, dynamic> src) =>
+      Map<String, dynamic>.from(jsonDecode(jsonEncode(src)) as Map);
 
   /// lucx-ui sometimes exports gRPC nodes with `net=tcp` — infer from title
   /// only when there is a real service-name signal (`path`).
@@ -1159,7 +1145,6 @@ class SingboxConfigBuilder {
     final sniffMs = tech.sniffTimeoutMs.clamp(50, 5000);
     final routeRules = <Map<String, dynamic>>[
       {'port': 53, 'action': 'hijack-dns'},
-      {'port': 853, 'action': 'hijack-dns'},
       {'protocol': 'dns', 'action': 'hijack-dns'},
       if (needSniff) {'action': 'sniff', 'timeout': '${sniffMs}ms'},
       {
@@ -1194,7 +1179,6 @@ class SingboxConfigBuilder {
       'servers': dnsServers(tech),
       'final': 'remote',
       'strategy': tech.dnsStrategy.wireValue,
-      'independent_cache': true,
       if (domainHosts.isNotEmpty)
         'rules': [
           {'domain': domainHosts, 'server': 'local'},

@@ -56,13 +56,12 @@ class AwgSubscriptionParser {
 
   static Profile? _profileFromVpnUri(String vpnUri) {
     final json = AmneziaVpnUri.decodeJson(vpnUri);
-    if (json == null) {
-      return UriParsers.parseShareLink(
-        vpnUri,
-        id: _uuid.v4(),
-      );
-    }
-    final name = '${json['name'] ?? json['description'] ?? 'AWG'}'.trim();
+    // Undecodable blob: drop it. Re-feeding it to parseShareLink only produced
+    // an "unknown" placeholder (and could bounce back here).
+    if (json == null) return null;
+    final name = (AmneziaVpnUri.fragmentName(vpnUri) ??
+            '${json['name'] ?? json['description'] ?? 'AWG'}')
+        .trim();
     final host = '${json['hostName'] ?? json['hostname'] ?? json['api_endpoint'] ?? ''}';
     String server = host;
     var port = 51820;

@@ -556,8 +556,9 @@ proxies:
     expect(xray, contains('"serverName":"www.amd.com"'));
     expect(xray, contains('"spiderX":"/904a"'));
     expect(xray, contains('"network":"grpc"'));
-    // encryption=none + pqv → Xray user encryption is the pqv blob.
-    expect(xray, contains('"encryption":"$pqv"'));
+    // pqv is REALITY mldsa65Verify; VLESS encryption stays none.
+    expect(xray, contains('"encryption":"none"'));
+    expect(xray, contains('"mldsa65Verify":"$pqv"'));
     final sing = SingboxConfigBuilder.build(p);
     expect(sing, isNot(contains('"spider_x"')));
     expect(sing, isNot(contains('"spiderX"')));
@@ -577,7 +578,8 @@ proxies:
       'coreProtocolMismatch',
     );
     final xray = XrayConfigBuilder.build(p);
-    expect(xray, contains('"encryption":"mlkem768x25519plus.PQpublicKeyBlob"'));
+    expect(xray, contains('"encryption":"mlkem768x25519plus"'));
+    expect(xray, contains('"mldsa65Verify":"PQpublicKeyBlob"'));
   });
 
   test('ss SIP002 plugin and plugin-opts are kept', () {
@@ -591,11 +593,14 @@ proxies:
     expect(p.protocol, ProxyProtocol.shadowsocks);
     expect(p.outbound['plugin'], 'v2ray-plugin');
     expect(p.outbound['plugin_opts'], 'mode=websocket;tls;host=example.com');
-    final xray = XrayConfigBuilder.build(p);
-    expect(xray, contains('"plugin":"v2ray-plugin"'));
+    // Xray has no SIP003 host: Auto routes plugin profiles to sing-box.
+    expect(() => XrayConfigBuilder.build(p), throwsUnsupportedError);
+    expect(CoreRouter.autoCoreFor(p), VpnCoreId.singbox);
+    final sing = SingboxConfigBuilder.build(p);
+    expect(sing, contains('"plugin":"v2ray-plugin"'));
     expect(
-      xray,
-      contains('"pluginOpts":"mode=websocket;tls;host=example.com"'),
+      sing,
+      contains('"plugin_opts":"mode=websocket;tls;host=example.com"'),
     );
   });
 

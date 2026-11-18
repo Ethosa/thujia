@@ -264,7 +264,9 @@ class XrayConfigBuilder {
           'Xray does not support ${profile.protocol.label}',
         ),
     };
-    if (tech.useMux) {
+    // Mux breaks Vision (XTLS splice needs the raw TLS stream) and is
+    // redundant on XHTTP (its own xmux); Xray rejects or silently degrades.
+    if (tech.useMux && _muxAllowed(ob)) {
       outbound['mux'] = {'enabled': true, 'concurrency': 8};
     }
     if (tech.useFragment) {
@@ -281,6 +283,14 @@ class XrayConfigBuilder {
       outbound['streamSettings'] = stream;
     }
     return outbound;
+  }
+
+  static bool _muxAllowed(Map<String, dynamic> ob) {
+    final flow = '${ob['flow'] ?? ''}'.trim();
+    if (flow.isNotEmpty) return false;
+    final tr = ob['transport'];
+    final t = tr is Map ? '${tr['type'] ?? ''}'.toLowerCase() : '';
+    return t != 'xhttp' && t != 'splithttp';
   }
 
   /// v2rayN-style TLS ClientHello fragment via freedom dialerProxy.
@@ -333,14 +343,12 @@ class XrayConfigBuilder {
     };
   }
 
-  /// VLESS Encryption / PQ: share links use `encryption=` + optional `pqv=`.
+  /// VLESS Encryption is the whole `encryption=` value
+  /// (`mlkem768x25519plus.native.0rtt.<key>`). `pqv=` is REALITY
+  /// mldsa65Verify, handled in [_streamSettings].
   static String _vlessEncryption(Map<String, dynamic> ob) {
     final enc = '${ob['encryption'] ?? 'none'}'.trim();
-    final pqv = '${ob['pqv'] ?? ''}'.trim();
-    if (pqv.isEmpty) return enc.isEmpty ? 'none' : enc;
-    if (enc.isEmpty || enc == 'none') return pqv;
-    if (enc.contains(pqv)) return enc;
-    return '$enc.$pqv';
+    return enc.isEmpty ? 'none' : enc;
   }
 
   static Map<String, dynamic> _vmess(Map<String, dynamic> ob) {
@@ -393,7 +401,12 @@ class XrayConfigBuilder {
     final server = '${ob['server'] ?? ''}';
     final port = _asInt(ob['server_port']) ?? 443;
     final plugin = '${ob['plugin'] ?? ''}'.trim();
-    final pluginOpts = '${ob['plugin_opts'] ?? ob['plugin-opts'] ?? ''}'.trim();
+    if (plugin.isNotEmpty) {
+      // Xray has no SIP003 plugin host; sing-box / mihomo carry obfs/v2ray.
+      throw UnsupportedError(
+        'Xray cannot run the Shadowsocks plugin "$plugin"; use sing-box',
+      );
+    }
     return {
       'protocol': 'shadowsocks',
       'tag': socksTag,
@@ -404,12 +417,16 @@ class XrayConfigBuilder {
             'port': port,
             'method': '${ob['method'] ?? 'aes-128-gcm'}',
             'password': '${ob['password'] ?? ''}',
-            if (plugin.isNotEmpty) 'plugin': plugin,
-            if (pluginOpts.isNotEmpty) 'pluginOpts': pluginOpts,
+            if (_uotEnabled(ob['udp_over_tcp'])) 'uot': true,
           },
         ],
       },
     };
+  }
+
+  static bool _uotEnabled(dynamic v) {
+    if (v == true) return true;
+    return v is Map && v['enabled'] == true;
   }
 
   static Map<String, dynamic> _streamSettings(
@@ -427,9 +444,27 @@ class XrayConfigBuilder {
       switch (transportType) {
         case 'ws':
           stream['network'] = 'ws';
+          final headers = <String, dynamic>{
+            if (transport['headers'] is Map)
+              ...Map<String, dynamic>.from(transport['headers'] as Map),
+          };
+          // Xray 25+: `host` field; a Host header is deprecated.
+          var host = '${transport['host'] ?? ''}'.trim();
+          headers.removeWhere((k, v) {
+            if (k.toLowerCase() != 'host') return false;
+            if (host.isEmpty) host = '$v'.trim();
+            return true;
+          });
+          var path = '${transport['path'] ?? ''}'.trim();
+          final early = _asInt(transport['max_early_data']) ?? 0;
+          if (early > 0 && !path.contains('ed=')) {
+            final base = path.isEmpty ? '/' : path;
+            path = '$base${base.contains('?') ? '&' : '?'}ed=$early';
+          }
           stream['wsSettings'] = {
-            if (transport['path'] != null) 'path': transport['path'],
-            if (transport['headers'] != null) 'headers': transport['headers'],
+            if (path.isNotEmpty) 'path': path,
+            if (host.isNotEmpty) 'host': host,
+            if (headers.isNotEmpty) 'headers': headers,
           };
         case 'grpc':
           stream['network'] = 'grpc';
@@ -443,11 +478,12 @@ class XrayConfigBuilder {
           };
         case 'http':
         case 'h2':
-          stream['network'] = 'http';
-          stream['httpSettings'] = {
-            if (transport['path'] != null) 'path': transport['path'],
-            if (transport['host'] != null) 'host': transport['host'],
-          };
+        case 'quic':
+          // Removed from Xray-core (h2 -> XHTTP, QUIC dropped). CoreRouter
+          // sends these profiles to sing-box.
+          throw UnsupportedError(
+            'Xray no longer has the "$transportType" transport; use sing-box',
+          );
         case 'httpupgrade':
           stream['network'] = 'httpupgrade';
           stream['httpupgradeSettings'] = {
@@ -457,14 +493,17 @@ class XrayConfigBuilder {
         case 'xhttp':
         case 'splithttp':
           stream['network'] = 'xhttp';
+          // `extra` carries the rest of the share link's xhttpSettings
+          // (xPaddingBytes, noGRPCHeader, xmux, downloadSettings, ...);
+          // Xray reads it natively.
+          final extra = transport['extra'];
           stream['xhttpSettings'] = {
             'path': transport['path'] ?? '/',
             if (transport['host'] != null) 'host': transport['host'],
             if (transport['mode'] != null) 'mode': transport['mode'],
             if (transport['headers'] != null) 'headers': transport['headers'],
+            if (extra is Map && extra.isNotEmpty) 'extra': extra,
           };
-        case 'quic':
-          stream['network'] = 'quic';
         default:
           stream['network'] = 'tcp';
       }
@@ -482,14 +521,21 @@ class XrayConfigBuilder {
           stream['security'] = 'reality';
           final sid = '${reality['short_id'] ?? ''}'.trim();
           final spx = '${reality['spider_x'] ?? ''}'.trim();
+          final pbk =
+              '${reality['public_key'] ?? reality['password'] ?? ''}'.trim();
+          if (pbk.isEmpty) {
+            throw UnsupportedError('REALITY public key (pbk) is missing');
+          }
           stream['realitySettings'] = {
             'serverName': _effectiveSni(ob, tls),
             'fingerprint': _fingerprint(
               (tls['utls'] is Map) ? (tls['utls'] as Map)['fingerprint'] : null,
             ),
-            'publicKey': reality['public_key'],
+            'publicKey': pbk,
             if (sid.isNotEmpty) 'shortId': sid,
             if (spx.isNotEmpty) 'spiderX': spx,
+            if ('${ob['pqv'] ?? ''}'.trim().isNotEmpty)
+              'mldsa65Verify': '${ob['pqv']}'.trim(),
           };
         } else {
           stream['security'] = 'tls';
@@ -499,7 +545,8 @@ class XrayConfigBuilder {
             'fingerprint': _fingerprint(
               (tls['utls'] is Map) ? (tls['utls'] as Map)['fingerprint'] : null,
             ),
-            if (tls['insecure'] == true) 'allowInsecure': true,
+            // Xray 26 removed allowInsecure: pin the certificate instead.
+            ...?_certPin(tls),
             // Only keep explicit ALPN — never invent h2 for plain TCP Trojan.
             if (alpn is List && alpn.isNotEmpty) 'alpn': alpn,
           };
@@ -528,6 +575,8 @@ class XrayConfigBuilder {
     // REALITY (and most gRPC/h2) then dies: "fingerprint Android11 does not
     // support TLS 1.3" (1.0.25, nederlands Trojan TCP REALITY).
     if (fp == 'android') return 'chrome';
+    // Xray-core preset names; sing-box-only names (chrome_psk, chrome_pq...)
+    // make Xray fail with "unknown fingerprint".
     const known = {
       'chrome',
       'firefox',
@@ -538,14 +587,27 @@ class XrayConfigBuilder {
       'qq',
       'random',
       'randomized',
-      'chrome_psk',
-      'chrome_psk_shuffle',
-      'chrome_padding',
-      'chrome_random_psk',
-      'chrome_wrong_psk',
-      'chrome_psk_padding',
+      'randomizednoalpn',
     };
     return known.contains(fp) ? fp : 'chrome';
+  }
+
+  static Map<String, dynamic>? _certPin(Map<String, dynamic> tls) {
+    final pcs = '${tls['pinned_peer_cert_sha256'] ?? ''}'.trim();
+    final vcn = '${tls['verify_peer_cert_by_name'] ?? ''}'.trim();
+    if (pcs.isEmpty && vcn.isEmpty) {
+      if (tls['insecure'] == true) {
+        throw UnsupportedError(
+          'Xray no longer skips certificate checks (allowInsecure); '
+          'add pcs= to the link or use sing-box',
+        );
+      }
+      return null;
+    }
+    return {
+      if (pcs.isNotEmpty) 'pinnedPeerCertSha256': pcs,
+      if (vcn.isNotEmpty) 'verifyPeerCertByName': vcn,
+    };
   }
 
   static bool _transportNeedsTls(String? type) {
@@ -576,10 +638,14 @@ class XrayConfigBuilder {
   static String xrayDnsAddress(String host, DnsRemoteProtocol protocol) {
     final h = host.trim();
     if (h.isEmpty) return '8.8.8.8';
+    if (h.startsWith('tls://')) {
+      return 'https://${h.substring(6).split(':').first}/dns-query';
+    }
     if (h.contains('://')) return h;
     return switch (protocol) {
       DnsRemoteProtocol.udp => h,
-      DnsRemoteProtocol.tls => 'tls://$h',
+      // Xray has no DNS-over-TLS client; DoH to the same resolver.
+      DnsRemoteProtocol.tls => 'https://$h/dns-query',
       DnsRemoteProtocol.https => 'https://$h/dns-query',
     };
   }

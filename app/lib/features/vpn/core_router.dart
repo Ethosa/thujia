@@ -190,15 +190,53 @@ class CoreRouter {
     if (protocol == ProxyProtocol.qwdtt) return VpnCoreId.qwdtt;
     if (protocol == ProxyProtocol.csqtt) return VpnCoreId.csqtt;
     if (protocol == ProxyProtocol.openflux) return VpnCoreId.openflux;
-    if (supportedByXray.contains(protocol) && VpnCoreId.xray.isAvailable) {
+    if (supportedByXray.contains(protocol) &&
+        VpnCoreId.xray.isAvailable &&
+        xrayCarries(profile)) {
       return VpnCoreId.xray;
     }
     if (supportedBySingbox.contains(protocol)) return VpnCoreId.singbox;
     return null;
   }
 
+  /// Xray 26 has no `quic` / `http` (h2) transport and no SIP003 plugins.
+  /// Those profiles go to sing-box (or mihomo when the user picks it).
+  static bool xrayCarries(Profile profile) {
+    final ob = profile.outbound;
+    final plugin = '${ob['plugin'] ?? ''}'.trim();
+    if (profile.protocol == ProxyProtocol.shadowsocks && plugin.isNotEmpty) {
+      return false;
+    }
+    final tr = ob['transport'];
+    if (tr is Map) {
+      final t = '${tr['type'] ?? ''}'.trim().toLowerCase();
+      if (t == 'quic' || t == 'http' || t == 'h2') return false;
+    }
+    final tls = ob['tls'];
+    // Xray 26 refuses plaintext VLESS (no TLS/REALITY, encryption=none) and
+    // Trojan without TLS to public addresses; sing-box still carries them.
+    final tlsOn = tls is Map && tls['enabled'] != false;
+    final server = '${ob['server'] ?? profile.server}'.trim();
+    if (!tlsOn &&
+        !_isPrivateIp(server) &&
+        ((profile.protocol == ProxyProtocol.vless &&
+                !_hasVlessPqEncryption(profile)) ||
+            profile.protocol == ProxyProtocol.trojan)) {
+      return false;
+    }
+    // Xray 26 removed allowInsecure; without a pcs pin it cannot connect to
+    // a self-signed server. sing-box still honours `insecure`.
+    if (tls is Map &&
+        tls['insecure'] == true &&
+        tls['reality'] is! Map &&
+        '${tls['pinned_peer_cert_sha256'] ?? ''}'.trim().isEmpty) {
+      return false;
+    }
+    return true;
+  }
+
   /// Other engine for Auto failover. Only VLESS/VMess/Trojan/SS (both cores).
-  /// Skip sing-box when VLESS Encryption / PQ is set — stock 1.13 cannot speak it.
+  /// Skip sing-box when VLESS Encryption / PQ is set — sing-box cannot speak it.
   static VpnCoreId? alternateCore(Profile profile, VpnCoreId failed) {
     final protocol = profile.protocol;
     final both =
@@ -208,6 +246,7 @@ class CoreRouter {
     if (protocol == ProxyProtocol.vless && _hasVlessPqEncryption(profile)) {
       return null;
     }
+    if (!xrayCarries(profile)) return null;
     if (failed == VpnCoreId.xray && VpnCoreId.singbox.isAvailable) {
       return VpnCoreId.singbox;
     }
@@ -287,7 +326,7 @@ class CoreRouter {
         if (!supportedBySingbox.contains(protocol)) {
           return const CoreResolveResult.fail('coreProtocolMismatch');
         }
-        // sing-box 1.13 does not speak VLESS Encryption / PQ (encryption≠none).
+        // sing-box does not speak VLESS Encryption / PQ (encryption≠none).
         if (protocol == ProxyProtocol.vless && _hasVlessPqEncryption(profile)) {
           return const CoreResolveResult.fail('coreProtocolMismatch');
         }
@@ -296,7 +335,7 @@ class CoreRouter {
       case VpnCorePreference.xray:
         final locked = _protocolLocked(protocol);
         if (locked != null) return locked;
-        if (!supportedByXray.contains(protocol)) {
+        if (!supportedByXray.contains(protocol) || !xrayCarries(profile)) {
           return const CoreResolveResult.fail('coreProtocolMismatch');
         }
         return const CoreResolveResult.ok(VpnCoreId.xray);
@@ -415,12 +454,32 @@ class CoreRouter {
     return OpenfluxUri.isConnectable(profile);
   }
 
+  /// RFC 1918 / loopback / link-local / ULA literal (Xray's own exemption).
+  static bool _isPrivateIp(String host) {
+    var h = host.toLowerCase();
+    if (h.startsWith('[') && h.endsWith(']')) h = h.substring(1, h.length - 1);
+    final v4 = RegExp(r'^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$').firstMatch(h);
+    if (v4 != null) {
+      final a = int.parse(v4[1]!);
+      final b = int.parse(v4[2]!);
+      return a == 10 ||
+          a == 127 ||
+          (a == 172 && b >= 16 && b <= 31) ||
+          (a == 192 && b == 168) ||
+          (a == 169 && b == 254) ||
+          (a == 100 && b >= 64 && b <= 127);
+    }
+    if (!h.contains(':')) return false;
+    return h == '::1' ||
+        h.startsWith('fc') ||
+        h.startsWith('fd') ||
+        h.startsWith('fe80:');
+  }
+
   /// True when the share link needs Xray VLESS Encryption (not `none`).
   static bool _hasVlessPqEncryption(Profile profile) {
     final ob = profile.outbound;
     final enc = '${ob['encryption'] ?? 'none'}'.trim().toLowerCase();
-    final pqv = '${ob['pqv'] ?? ''}'.trim();
-    if (pqv.isNotEmpty) return true;
     return enc.isNotEmpty && enc != 'none';
   }
 }

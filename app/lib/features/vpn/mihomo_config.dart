@@ -164,12 +164,9 @@ class MihomoConfigBuilder {
   }
 
   static String _vlessEncryption(Map<String, dynamic> ob) {
+    // `pqv` is REALITY mldsa65Verify, not part of VLESS Encryption.
     final enc = '${ob['encryption'] ?? 'none'}'.trim();
-    final pqv = '${ob['pqv'] ?? ''}'.trim();
-    if (pqv.isEmpty) return enc.isEmpty ? 'none' : enc;
-    if (enc.isEmpty || enc == 'none') return pqv;
-    if (enc.contains(pqv)) return enc;
-    return '$enc.$pqv';
+    return enc.isEmpty ? 'none' : enc;
   }
 
   static Map<String, dynamic> _vmess(Map<String, dynamic> ob) {
@@ -192,13 +189,59 @@ class MihomoConfigBuilder {
     final proxy = _base(ob, type: 'ss');
     proxy['cipher'] = '${ob['method'] ?? 'aes-128-gcm'}';
     proxy['password'] = '${ob['password'] ?? ''}';
-    final plugin = '${ob['plugin'] ?? ''}'.trim();
+    final plugin = '${ob['plugin'] ?? ''}'.trim().toLowerCase();
     if (plugin.isNotEmpty) {
-      proxy['plugin'] = plugin;
       final opts = ob['plugin_opts'] ?? ob['plugin-opts'];
-      if (opts != null) proxy['plugin-opts'] = opts;
+      final mapped = _ssPlugin(plugin, opts);
+      proxy['plugin'] = mapped.$1;
+      if (mapped.$2.isNotEmpty) proxy['plugin-opts'] = mapped.$2;
     }
     return proxy;
+  }
+
+  /// SIP003 name + `k=v;flag` string -> mihomo plugin name + opts map.
+  static (String, Map<String, dynamic>) _ssPlugin(String name, Object? raw) {
+    if (raw is Map) return (name, Map<String, dynamic>.from(raw));
+    final kv = <String, String>{};
+    for (final part in '${raw ?? ''}'.split(';')) {
+      final t = part.trim();
+      if (t.isEmpty) continue;
+      final eq = t.indexOf('=');
+      if (eq < 0) {
+        kv[t.toLowerCase()] = 'true';
+      } else {
+        kv[t.substring(0, eq).trim().toLowerCase()] = t.substring(eq + 1).trim();
+      }
+    }
+    bool flag(String k) => kv[k] == 'true' || kv[k] == '1';
+    switch (name) {
+      case 'obfs-local':
+      case 'simple-obfs':
+      case 'obfs':
+        return (
+          'obfs',
+          {
+            'mode': kv['obfs'] ?? kv['mode'] ?? 'http',
+            if ((kv['obfs-host'] ?? kv['host'] ?? '').isNotEmpty)
+              'host': kv['obfs-host'] ?? kv['host'],
+          },
+        );
+      case 'v2ray-plugin':
+        return (
+          'v2ray-plugin',
+          {
+            'mode': kv['mode'] ?? 'websocket',
+            if (flag('tls')) 'tls': true,
+            if ((kv['host'] ?? '').isNotEmpty) 'host': kv['host'],
+            if ((kv['path'] ?? '').isNotEmpty) 'path': kv['path'],
+            if (flag('mux')) 'mux': true,
+            if (flag('skip-cert-verify') || flag('allowinsecure'))
+              'skip-cert-verify': true,
+          },
+        );
+      default:
+        return (name, {for (final e in kv.entries) e.key: e.value});
+    }
   }
 
   static Map<String, dynamic> _socks5(Map<String, dynamic> ob) {

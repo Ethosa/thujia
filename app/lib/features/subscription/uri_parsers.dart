@@ -26,6 +26,11 @@ class UriParsers {
       // Incomplete (no VK hashes) → null.
       return QwdttUri.parseShareLink(text, id: id);
     }
+    final lower = text.toLowerCase();
+    if (lower.startsWith('hysteria2://') || lower.startsWith('hy2://')) {
+      // Port-hopping authorities (`host:443,20000-30000`) are not valid URIs.
+      return _hy2(text, id: id);
+    }
     final uri = Uri.tryParse(text);
     if (uri == null || uri.scheme.isEmpty) return null;
     switch (uri.scheme.toLowerCase()) {
@@ -41,9 +46,6 @@ class UriParsers {
       case 'socks5':
       case 'socks5h':
         return _socks5(uri, id: id, raw: text);
-      case 'hysteria2':
-      case 'hy2':
-        return _hy2(uri, id: id, raw: text);
       case 'anytls':
       case 'any-tls':
         return _anytls(uri, id: id, raw: text);
@@ -166,7 +168,7 @@ class UriParsers {
     if (host.isEmpty || port < 1 || port > 65535) {
       return null;
     }
-    final credentials = uri.userInfo.split(':');
+    final credentials = _userInfoParts(uri.userInfo);
     final username = credentials.isEmpty
         ? ''
         : Uri.decodeComponent(credentials.first);
@@ -233,8 +235,17 @@ class UriParsers {
         if ((q['fp'] ?? '').isNotEmpty)
           'utls': {'enabled': true, 'fingerprint': q['fp']},
         if (!hasReality && (q['alpn'] ?? '').isNotEmpty)
-          'alpn': q['alpn']!.split(','),
-        if (q['allowInsecure'] == '1') 'insecure': true,
+          'alpn': [
+            for (final a in q['alpn']!.split(','))
+              if (a.trim().isNotEmpty) a.trim(),
+          ],
+        if (_truthy(q['allowInsecure']) || _truthy(q['insecure']))
+          'insecure': true,
+        // Xray 26: allowInsecure is gone; pcs/vcn replace it.
+        if (_nonEmpty(q['pcs']) != null)
+          'pinned_peer_cert_sha256': q['pcs']!.trim(),
+        if (_nonEmpty(q['vcn']) != null)
+          'verify_peer_cert_by_name': q['vcn']!.trim(),
         if (hasReality)
           'reality': {
             'enabled': true,
@@ -368,8 +379,17 @@ class UriParsers {
         if ((q['fp'] ?? '').isNotEmpty)
           'utls': {'enabled': true, 'fingerprint': q['fp']},
         if (!hasReality && (q['alpn'] ?? '').isNotEmpty)
-          'alpn': q['alpn']!.split(','),
-        if (q['allowInsecure'] == '1') 'insecure': true,
+          'alpn': [
+            for (final a in q['alpn']!.split(','))
+              if (a.trim().isNotEmpty) a.trim(),
+          ],
+        if (_truthy(q['allowInsecure']) || _truthy(q['insecure']))
+          'insecure': true,
+        // Xray 26: allowInsecure is gone; pcs/vcn replace it.
+        if (_nonEmpty(q['pcs']) != null)
+          'pinned_peer_cert_sha256': q['pcs']!.trim(),
+        if (_nonEmpty(q['vcn']) != null)
+          'verify_peer_cert_by_name': q['vcn']!.trim(),
         if (hasReality)
           'reality': {
             'enabled': true,
@@ -405,15 +425,10 @@ class UriParsers {
       late int port;
 
       if (uri.userInfo.isNotEmpty) {
-        var userInfo = uri.userInfo;
-        try {
-          var b64 = userInfo.replaceAll('-', '+').replaceAll('_', '/');
-          final pad = b64.length % 4;
-          if (pad != 0) b64 = b64.padRight(b64.length + (4 - pad), '=');
-          userInfo = utf8.decode(base64.decode(b64));
-        } catch (_) {
-          userInfo = Uri.decodeComponent(userInfo);
-        }
+        final rawInfo = _pctDecode(uri.userInfo);
+        final userInfo = rawInfo.contains(':')
+            ? rawInfo
+            : (_tryBase64(rawInfo) ?? rawInfo);
         final idx = userInfo.indexOf(':');
         if (idx <= 0) return null;
         method = userInfo.substring(0, idx);
@@ -424,11 +439,10 @@ class UriParsers {
         var payload = raw.substring('ss://'.length);
         final hash = payload.indexOf('#');
         if (hash >= 0) payload = payload.substring(0, hash);
-        payload = payload.replaceAll('-', '+').replaceAll('_', '/');
-        final pad = payload.length % 4;
-        if (pad != 0)
-          payload = payload.padRight(payload.length + (4 - pad), '=');
-        final decoded = utf8.decode(base64.decode(payload));
+        final qMark = payload.indexOf(RegExp(r'[?/]'));
+        if (qMark >= 0) payload = payload.substring(0, qMark);
+        final decoded = _tryBase64(_pctDecode(payload));
+        if (decoded == null) return null;
         final at = decoded.lastIndexOf('@');
         if (at < 0) return null;
         final left = decoded.substring(0, at);
@@ -437,13 +451,17 @@ class UriParsers {
         if (colon < 0) return null;
         method = left.substring(0, colon);
         password = left.substring(colon + 1);
-        final hp = right.split(':');
-        if (hp.length < 2) return null;
-        host = hp[0];
-        port = int.tryParse(hp[1]) ?? 8388;
+        final colonAt = right.lastIndexOf(':');
+        if (colonAt <= 0) return null;
+        host = right.substring(0, colonAt);
+        if (host.startsWith('[') && host.endsWith(']')) {
+          host = host.substring(1, host.length - 1);
+        }
+        port = int.tryParse(right.substring(colonAt + 1)) ?? 0;
+        if (port < 1 || port > 65535) return null;
       }
 
-      final q = uri.queryParameters;
+      final q = _queryOf(raw);
       final plugin = (q['plugin'] ?? '').trim();
       // SIP002: plugin=name;opt=val;opt2=val2
       String? pluginName;
@@ -481,31 +499,99 @@ class UriParsers {
     }
   }
 
-  static Profile? _hy2(Uri uri, {required String id, required String raw}) {
-    final password = Uri.decodeComponent(uri.userInfo);
-    final host = uri.host;
-    final port = uri.hasPort ? uri.port : 443;
+  /// hysteria2://auth@host:443,20000-30000/?sni=&insecure=1&obfs=salamander
+  /// &obfs-password=&mport=&up=&down=#name
+  static Profile? _hy2(String raw, {required String id}) {
+    final hash = raw.indexOf('#');
+    final body0 = hash < 0 ? raw : raw.substring(0, hash);
+    final fragment = hash < 0 ? '' : _pctDecode(raw.substring(hash + 1));
+    final schemeAt = body0.indexOf('://');
+    if (schemeAt < 0) return null;
+    var authority = body0.substring(schemeAt + 3);
+    final stop = authority.indexOf(RegExp(r'[/?]'));
+    if (stop >= 0) authority = authority.substring(0, stop);
+    final at = authority.lastIndexOf('@');
+    final password = at < 0 ? '' : _pctDecode(authority.substring(0, at));
+    final hostPort = authority.substring(at + 1);
+
+    String host;
+    var portSpec = '';
+    if (hostPort.startsWith('[')) {
+      final end = hostPort.indexOf(']');
+      if (end < 0) return null;
+      host = hostPort.substring(1, end);
+      if (end + 1 < hostPort.length && hostPort[end + 1] == ':') {
+        portSpec = hostPort.substring(end + 2);
+      }
+    } else {
+      final colon = hostPort.indexOf(':');
+      host = colon < 0 ? hostPort : hostPort.substring(0, colon);
+      if (colon >= 0) portSpec = hostPort.substring(colon + 1);
+    }
+    host = host.trim();
     if (host.isEmpty) return null;
-    final q = uri.queryParameters;
+
+    final q = _queryOf(raw);
+    // Port list: authority (`443,20000-30000`) or `mport=` / `ports=`.
+    final hopSpec = _nonEmpty(q['mport']) ?? _nonEmpty(q['ports']);
+    final ranges = <String>[];
+    var port = 0;
+    for (final part in [
+      ...portSpec.split(','),
+      if (hopSpec != null) ...hopSpec.split(','),
+    ]) {
+      final t = part.trim();
+      if (t.isEmpty) continue;
+      final m = RegExp(r'^(\d+)\s*[-:]\s*(\d+)$').firstMatch(t);
+      if (m != null) {
+        final from = int.parse(m[1]!);
+        final to = int.parse(m[2]!);
+        if (from < 1 || to > 65535 || from > to) return null;
+        ranges.add('$from:$to');
+        if (port == 0) port = from;
+        continue;
+      }
+      final n = int.tryParse(t);
+      if (n == null || n < 1 || n > 65535) return null;
+      if (port == 0) {
+        port = n;
+      } else {
+        ranges.add('$n:$n');
+      }
+    }
+    if (port == 0) port = 443;
+    if (ranges.isNotEmpty && !ranges.contains('$port:$port')) {
+      final covered = ranges.any((r) {
+        final ab = r.split(':').map(int.parse).toList();
+        return port >= ab[0] && port <= ab[1];
+      });
+      if (!covered) ranges.insert(0, '$port:$port');
+    }
+
     final obfsType = (q['obfs'] ?? q['obfuscation'] ?? '').toLowerCase();
     final obfsPass =
         q['obfs-password'] ?? q['obfs_password'] ?? q['obfsPassword'];
     final alpnRaw = q['alpn'];
+    final insecure = _truthy(q['insecure']) || _truthy(q['allowInsecure']);
     final tls = <String, dynamic>{
       'enabled': true,
-      'server_name': _nonEmpty(q['sni']) ?? host,
-      if (q['insecure'] == '1') 'insecure': true,
+      'server_name': _nonEmpty(q['sni']) ?? _nonEmpty(q['peer']) ?? host,
+      if (insecure) 'insecure': true,
       if (alpnRaw != null && alpnRaw.trim().isNotEmpty)
         'alpn': alpnRaw
             .split(',')
             .map((e) => e.trim())
             .where((e) => e.isNotEmpty)
             .toList(),
-      // libbox HY2 is QUIC: uTLS fingerprint → "unsupported usage for uTLS".
+      // libbox HY2 is QUIC: uTLS fingerprint -> "unsupported usage for uTLS".
     };
+    final up = _mbps(q['up'] ?? q['upmbps']);
+    final down = _mbps(q['down'] ?? q['downmbps']);
+    final hop = _nonEmpty(q['hop_interval'] ?? q['hopInterval']);
+    final name = fragment.isNotEmpty ? fragment : 'Hysteria2 $host';
     return Profile(
       id: id,
-      name: _name(uri, 'Hysteria2 $host'),
+      name: name,
       protocol: ProxyProtocol.hysteria2,
       server: host,
       serverPort: port,
@@ -513,7 +599,11 @@ class UriParsers {
         'type': 'hysteria2',
         'server': host,
         'server_port': port,
+        if (ranges.isNotEmpty) 'server_ports': ranges,
+        if (ranges.isNotEmpty && hop != null) 'hop_interval': hop,
         if (password.isNotEmpty) 'password': password,
+        if (up != null) 'up_mbps': up,
+        if (down != null) 'down_mbps': down,
         if (obfsType == 'salamander' ||
             obfsType == 'gecko' ||
             (obfsPass != null && obfsPass.isNotEmpty))
@@ -525,6 +615,20 @@ class UriParsers {
       },
       rawUri: raw,
     );
+  }
+
+  static bool _truthy(String? v) {
+    final s = (v ?? '').trim().toLowerCase();
+    return s == '1' || s == 'true' || s == 'yes';
+  }
+
+  /// `100`, `100mbps`, `100 Mbps` -> 100. Other units are ignored.
+  static int? _mbps(String? v) {
+    final m = RegExp(r'^\s*(\d+)\s*(m|mbps)?\s*$', caseSensitive: false)
+        .firstMatch(v ?? '');
+    if (m == null) return null;
+    final n = int.parse(m[1]!);
+    return n > 0 ? n : null;
   }
 
   /// anytls://password@host:port?sni=&insecure=1&fp=chrome#name
@@ -603,6 +707,8 @@ class UriParsers {
     final qIdx = body.indexOf('?');
     if (qIdx >= 0) body = body.substring(0, qIdx);
     final at = body.lastIndexOf('@');
+    final slash = body.indexOf('/', at < 0 ? 0 : at);
+    if (slash >= 0) body = body.substring(0, slash);
     if (at < 0) return null;
     var password = body.substring(0, at);
     // Split a literal user:pass prefix before decoding. An encoded colon is
@@ -894,7 +1000,7 @@ class UriParsers {
       return null;
     }
     if (uri.path.isNotEmpty && uri.path != '/') return null;
-    final credentials = uri.userInfo.split(':');
+    final credentials = _userInfoParts(uri.userInfo);
     final username = credentials.isEmpty
         ? ''
         : Uri.decodeComponent(credentials.first);
@@ -1028,11 +1134,7 @@ class UriParsers {
   static Map<String, dynamic>? _transport(String type, Map<String, String> q) {
     switch (type) {
       case 'ws':
-        return {
-          'type': 'ws',
-          if ((q['path'] ?? '').isNotEmpty) 'path': q['path'],
-          if ((q['host'] ?? '').isNotEmpty) 'headers': {'Host': q['host']},
-        };
+        return _wsTransport(q);
       case 'grpc':
         final service =
             (q['serviceName'] ??
@@ -1071,6 +1173,8 @@ class UriParsers {
             'mode': q['mode'] ?? q['xhttpMode'],
           if ((q['extra'] ?? '').isNotEmpty) ..._xhttpExtra(q['extra']!),
         };
+      case 'quic':
+        return {'type': 'quic'};
       default:
         return null;
     }
@@ -1112,7 +1216,12 @@ class UriParsers {
     final t = '${transport['type']}';
     if (!_transportNeedsTls(t)) return;
     final server = '${outbound['server'] ?? ''}';
-    final alpn = t == 'grpc' ? <String>['h2'] : <String>['h2', 'http/1.1'];
+    // WebSocket / HTTP-upgrade must negotiate HTTP/1.1.
+    final alpn = switch (t) {
+      'grpc' => <String>['h2'],
+      'ws' || 'httpupgrade' => <String>['http/1.1'],
+      _ => <String>['h2', 'http/1.1'],
+    };
     final tlsRaw = outbound['tls'];
     if (tlsRaw is! Map) return;
     final tls = Map<String, dynamic>.from(tlsRaw);
@@ -1157,13 +1266,9 @@ class UriParsers {
       final eq = part.indexOf('=');
       final rawKey = eq < 0 ? part : part.substring(0, eq);
       final rawVal = eq < 0 ? '' : part.substring(eq + 1);
-      String decode(String s) {
-        try {
-          return Uri.decodeQueryComponent(s);
-        } catch (_) {
-          return s;
-        }
-      }
+      // Percent-decode only: `+` stays `+` (WireGuard/AWG keys, base64
+      // passwords). Share links encode spaces as %20.
+      String decode(String s) => _pctDecode(s);
 
       final key = decode(rawKey);
       if (key.isEmpty) continue;
@@ -1177,23 +1282,112 @@ class UriParsers {
     return reality is Map && reality['enabled'] == true;
   }
 
-  /// Xray share links sometimes stuff JSON into `extra=`.
-  static Map<String, dynamic> _xhttpExtra(String raw) {
-    try {
-      final decoded = Uri.decodeComponent(raw);
-      final json = jsonDecode(decoded);
-      if (json is! Map) return const {};
-      final map = Map<String, dynamic>.from(json);
-      final out = <String, dynamic>{};
-      if (map['mode'] != null) out['mode'] = map['mode'];
-      if (map['host'] != null) out['host'] = map['host'];
-      if (map['path'] != null) out['path'] = map['path'];
-      if (map['headers'] is Map) {
-        out['headers'] = Map<String, dynamic>.from(map['headers'] as Map);
-      }
-      return out;
-    } catch (_) {
-      return const {};
+  /// Standard or URL-safe base64, padded or not. Null when [s] is not
+  /// base64 of valid UTF-8.
+  static String? _tryBase64(String s) {
+    var b64 = s.trim().replaceAll('-', '+').replaceAll('_', '/');
+    if (b64.isEmpty || !RegExp(r'^[A-Za-z0-9+/]+=*$').hasMatch(b64)) {
+      return null;
     }
+    b64 = b64.replaceAll('=', '');
+    final pad = b64.length % 4;
+    if (pad == 1) return null;
+    if (pad != 0) b64 = b64.padRight(b64.length + (4 - pad), '=');
+    try {
+      return utf8.decode(base64.decode(b64));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// `user:pass` userinfo, or v2rayN's base64(`user:pass`). Parts stay
+  /// percent-encoded (callers decode each part).
+  static List<String> _userInfoParts(String userInfo) {
+    if (userInfo.isNotEmpty && !userInfo.contains(':')) {
+      final decoded = _tryBase64(_pctDecode(userInfo));
+      if (decoded != null && decoded.contains(':')) {
+        final i = decoded.indexOf(':');
+        return [
+          Uri.encodeComponent(decoded.substring(0, i)),
+          Uri.encodeComponent(decoded.substring(i + 1)),
+        ];
+      }
+    }
+    return userInfo.split(':');
+  }
+
+  /// Percent-decoding that never throws on a stray `%` and keeps `+`.
+  static String _pctDecode(String s) {
+    if (!s.contains('%')) return s;
+    try {
+      return Uri.decodeComponent(s);
+    } catch (_) {
+      final bytes = <int>[];
+      for (var i = 0; i < s.length; i++) {
+        final c = s.codeUnitAt(i);
+        if (c == 0x25 && i + 2 < s.length) {
+          final v = int.tryParse(s.substring(i + 1, i + 3), radix: 16);
+          if (v != null) {
+            bytes.add(v);
+            i += 2;
+            continue;
+          }
+        }
+        bytes.addAll(utf8.encode(String.fromCharCode(c)));
+      }
+      return utf8.decode(bytes, allowMalformed: true);
+    }
+  }
+
+  /// `type=ws`: Host header, and v2rayN early data (`path=/ws?ed=2048`).
+  static Map<String, dynamic> _wsTransport(Map<String, String> q) {
+    var path = q['path'] ?? '';
+    int? early;
+    final m = RegExp(r'[?&]ed=(\d+)').firstMatch(path);
+    if (m != null) {
+      early = int.tryParse(m[1]!);
+      path = path
+          .replaceFirstMapped(RegExp(r'([?&])ed=\d+&?'), (m) => m[1]!)
+          .replaceFirst(RegExp(r'[?&]$'), '');
+    }
+    return {
+      'type': 'ws',
+      if (path.isNotEmpty) 'path': path,
+      if ((q['host'] ?? '').isNotEmpty) 'headers': {'Host': q['host']},
+      if (early != null && early > 0) ...{
+        'max_early_data': early,
+        'early_data_header_name': 'Sec-WebSocket-Protocol',
+      },
+    };
+  }
+
+  /// Xray share links stuff the whole `xhttpSettings` JSON into `extra=`
+  /// (already percent-decoded by [_queryOf]). mode/host/path/headers are
+  /// lifted; the full object is kept under `extra` for the Xray builder and
+  /// the sing-box XHTTP mapper (padding, xmux, downloadSettings...).
+  static Map<String, dynamic> _xhttpExtra(String raw) {
+    Object? json;
+    for (final candidate in [raw, _pctDecode(raw)]) {
+      try {
+        json = jsonDecode(candidate);
+        break;
+      } catch (_) {}
+    }
+    if (json is! Map) return const {};
+    final map = Map<String, dynamic>.from(json);
+    final out = <String, dynamic>{};
+    if (map['mode'] != null) out['mode'] = map['mode'];
+    if (map['host'] != null) out['host'] = map['host'];
+    if (map['path'] != null) out['path'] = map['path'];
+    if (map['headers'] is Map) {
+      out['headers'] = Map<String, dynamic>.from(map['headers'] as Map);
+    }
+    final rest = Map<String, dynamic>.from(map)
+      ..remove('mode')
+      ..remove('host')
+      ..remove('path')
+      ..remove('headers');
+    if (rest.isNotEmpty) out['extra'] = rest;
+    return out;
   }
 }
