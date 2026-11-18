@@ -1,0 +1,28 @@
+# Arch Linux packaging helper. Prefer the prebuilt
+# dist/<ver>/thujia-<ver>-linux-amd64.pkg.tar.zst from scripts/build-linux.sh.
+#
+# If you rebuild on Arch:
+#   mkdir -p src/bundle
+#   cp -a path/to/flutter/bundle/. src/bundle/
+#   cp scripts/linux/thujia-wrapper.sh src/
+#   cp scripts/linux/thujia.desktop src/
+#   cp app/assets/icon/thujia.png src/thujia.png
+#   makepkg -f --nodeps
+
+pkgname=thujia
+pkgver=1.0.54
+pkgrel=55
+pkgdesc='Personal multi-protocol VPN client'
+arch=('x86_64')
+license=('custom')
+depends=('gtk3' 'libglvnd' 'libsecret')
+install=thujia.install
+options=('!strip')
+
+package() {
+  install -d "$pkgdir/usr/lib/thujia"
+  cp -a "$srcdir/bundle/." "$pkgdir/usr/lib/thujia/"
+  install -Dm755 "$srcdir/thujia-wrapper.sh" "$pkgdir/usr/bin/thujia"
+  install -Dm644 "$srcdir/thujia.desktop" "$pkgdir/usr/share/applications/thujia.desktop"
+  install -Dm644 "$srcdir/thujia.png" "$pkgdir/usr/share/icons/hicolor/256x256/apps/thujia.png"
+}

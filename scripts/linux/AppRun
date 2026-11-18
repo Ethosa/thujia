@@ -1,0 +1,11 @@
+#!/bin/sh
+# AppImage entry: Flutter binary and sidecars live in usr/lib/thujia.
+SELF="$(readlink -f "$0")"
+HERE="${SELF%/*}"
+export PATH="${HERE}/usr/bin:${HERE}/usr/lib/thujia:${PATH}"
+if [ -n "${LD_LIBRARY_PATH:-}" ]; then
+  export LD_LIBRARY_PATH="${HERE}/usr/lib/thujia/lib:${LD_LIBRARY_PATH}"
+else
+  export LD_LIBRARY_PATH="${HERE}/usr/lib/thujia/lib"
+fi
+exec "${HERE}/usr/lib/thujia/thujia" "$@"

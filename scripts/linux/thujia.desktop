@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Thujia
+Comment=Personal VPN client
+Exec=thujia
+Icon=thujia
+Terminal=false
+Type=Application
+Categories=Network;Security;
+StartupWMClass=thujia

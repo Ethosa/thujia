@@ -1,0 +1,3 @@
+*.patch text eol=lf
+scripts/**/*.sh text eol=lf
+.github/versions.env text eol=lf

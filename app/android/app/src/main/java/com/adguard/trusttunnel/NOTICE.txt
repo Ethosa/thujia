@@ -1,0 +1,10 @@
+Apache License 2.0 — TrustTunnel Android adapter and libtrusttunnel_android.so
+
+Vendored from:
+  https://github.com/TrustTunnel/TrustTunnelClient
+  https://github.com/TrustTunnel/TrustTunnelFlutterClient
+
+Native library extracted from the public Apache-2.0 TrustTunnel.apk
+(v1.0.1.3731-release). Kotlin adapter sources match TrustTunnelClient master
+except PersistentRingBuffer (pure Kotlin: that APK .so has no ring-buffer JNI)
+and VpnService foreground type (specialUse instead of systemExempted).

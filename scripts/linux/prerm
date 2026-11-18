@@ -1,0 +1,37 @@
+#!/bin/sh
+set -e
+
+prefix=/usr/lib/thujia/
+for entry in /proc/[0-9]*/exe; do
+  [ -e "$entry" ] || continue
+  target=$(readlink "$entry" 2>/dev/null || true)
+  case "$target" in
+    "$prefix"*)
+      pid=${entry#/proc/}
+      pid=${pid%/exe}
+      kill -TERM "$pid" 2>/dev/null || true
+      ;;
+  esac
+done
+sleep 1
+for entry in /proc/[0-9]*/exe; do
+  [ -e "$entry" ] || continue
+  target=$(readlink "$entry" 2>/dev/null || true)
+  case "$target" in
+    "$prefix"*)
+      pid=${entry#/proc/}
+      pid=${pid%/exe}
+      kill -KILL "$pid" 2>/dev/null || true
+      ;;
+  esac
+done
+
+for dir in /tmp/thujia-config-* /tmp/thujia-openflux* /tmp/thujia-mieru* \
+  /tmp/thujia-qwdtt* /tmp/thujia-csqtt*; do
+  [ -d "$dir" ] || continue
+  owner=$(cat "$dir/owner.txt" 2>/dev/null || true)
+  [ "$owner" = /usr/lib/thujia/thujia ] || continue
+  rm -rf -- "$dir"
+done
+
+exit 0

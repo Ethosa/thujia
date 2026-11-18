@@ -1,0 +1,102 @@
+import 'dart:convert';
+
+import 'package:vpn_mastery/features/subscription/subscription_userinfo.dart';
+import 'package:vpn_mastery/models/profile.dart';
+
+/// Isolate-safe parse of the prefs blob.
+List<Subscription> decodeSubscriptionsJson(String raw) {
+  final list = jsonDecode(raw);
+  if (list is! List) return const [];
+  return [
+    for (final e in list)
+      if (e is Map)
+        Subscription.fromJson(Map<String, dynamic>.from(e)),
+  ];
+}
+
+class Subscription {
+  Subscription({
+    required this.id,
+    required this.name,
+    required this.url,
+    required this.profiles,
+    this.updatedAt,
+    this.isLocal = false,
+    this.userinfo,
+    this.mirrors = const [],
+    this.smartQuota = 100,
+  });
+
+  final String id;
+  String name;
+  String url;
+  List<Profile> profiles;
+  DateTime? updatedAt;
+  SubscriptionUserinfo? userinfo;
+  List<String> mirrors;
+  int smartQuota;
+
+  /// Manual collection of share links (not refreshed from a remote URL).
+  bool isLocal;
+
+  int get nodeCount => profiles.length;
+
+  /// One string for a friend: remote subscription URL, otherwise node links.
+  String friendShareText() {
+    final remote = url.trim();
+    if (!isLocal &&
+        remote.isNotEmpty &&
+        !remote.startsWith('local:') &&
+        (remote.contains('://') || remote.startsWith('http'))) {
+      return remote;
+    }
+    return exportShareLinks();
+  }
+
+  /// Newline-separated share links for clipboard / QR / friends.
+  String exportShareLinks() {
+    final lines = <String>[];
+    for (final p in profiles) {
+      final raw = p.rawUri?.trim();
+      if (raw != null && raw.isNotEmpty) lines.add(raw);
+    }
+    return lines.join('\n');
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'url': url,
+        'profiles': profiles.map((e) => e.toJson()).toList(),
+        'updatedAt': updatedAt?.toIso8601String(),
+        'isLocal': isLocal,
+        'mirrors': mirrors,
+        'smartQuota': smartQuota,
+        if (userinfo != null) 'userinfo': userinfo!.toJson(),
+      };
+
+  factory Subscription.fromJson(Map<String, dynamic> json) => Subscription(
+        id: json['id'] as String,
+        name: json['name'] as String? ?? 'Subscription',
+        url: json['url'] as String? ?? '',
+        profiles: (json['profiles'] as List? ?? [])
+            .map((e) => Profile.fromJson(Map<String, dynamic>.from(e as Map)))
+            // MTProto was never a system VPN — drop leftovers from older builds.
+            .where((p) => p.protocol != ProxyProtocol.mtproto)
+            .toList(),
+        updatedAt: json['updatedAt'] != null
+            ? DateTime.tryParse(json['updatedAt'] as String)
+            : null,
+        isLocal: json['isLocal'] == true ||
+            (json['url'] as String? ?? '').startsWith('local:'),
+        userinfo: json['userinfo'] is Map
+            ? SubscriptionUserinfo.fromJson(
+                Map<String, dynamic>.from(json['userinfo'] as Map),
+              )
+            : null,
+        mirrors: (json['mirrors'] as List? ?? const [])
+            .whereType<String>()
+            .toList(),
+        smartQuota: (json['smartQuota'] as num?)?.toInt().clamp(0, 100).toInt() ?? 100,
+      );
+}

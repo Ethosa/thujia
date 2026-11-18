@@ -1,0 +1,85 @@
+# Miscellaneous
+*.class
+*.log
+*.exe
+*.pyc
+*.swp
+*.jar
+.env
+.DS_Store
+.atom/
+.build/
+.buildlog/
+.history
+.svn/
+.swiftpm/
+migrate_working_dir/
+
+.cursor/
+app_logs/
+dist/
+tmp_*/
+bin/
+out/
+tmp/
+libbox-inspect/
+libbox-inspect2/
+*.dat
+*.zip
+*.tar.gz
+
+# IntelliJ
+*.iml
+*.ipr
+*.iws
+.idea/
+
+# Flutter/Dart
+**/doc/api/
+**/ios/Flutter/.last_build_id
+.dart_tool/
+.flutter-plugins-dependencies
+.pub-cache/
+.pub/
+**/build/
+app/.dart_tool/
+app/build/
+
+# Android
+app/android/.gradle/
+app/android/local.properties
+app/android/**/GeneratedPluginRegistrant.java
+app/android/key.properties
+*.jks
+
+# sing-box clone / build artifacts (keep libbox.aar in app libs)
+core/sing-box/
+core/libbox-inspect/
+*.aar.bak
+
+# Symbolication / obfuscation
+app/*.symbols
+app/*.map.json
+
+tmp_olcbox/
+
+# Rust sidecar build trees
+third_party/csqtt/**/target/
+
+# gomobile Apple output (built in CI / scripts/build-apple.sh)
+app/apple/Libbox.xcframework/
+
+# Generated Android core artifacts (rebuilt/fetched by scripts/ci/*.sh,
+# scripts/build-android-sidecars.ps1, scripts/fetch-mihomo.*).
+# libtrusttunnel_android.so stays tracked: no script fetches it.
+app/android/app/libs/*.aar
+app/android/app/src/main/jniLibs/**/libcsqtt.so
+app/android/app/src/main/jniLibs/**/libmieru.so
+app/android/app/src/main/jniLibs/**/libopenflux.so
+app/android/app/src/main/jniLibs/**/libqwdtt.so
+app/android/app/src/main/jniLibs/**/*.version.txt
+app/android/app/src/main/assets/olcrtc-gojni-*.so
+app/android/app/src/main/assets/*.dex
+
+# Stray AAR extraction at repo root
+/META-INF/

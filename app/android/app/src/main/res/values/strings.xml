@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tile_label">Thujia</string>
+    <string name="tile_connecting">Подключение…</string>
+    <string name="tile_connected">Подключено</string>
+    <string name="tile_disconnected">Отключено</string>
+    <string name="shortcut_connect">Подключить</string>
+    <string name="shortcut_disconnect">Отключить</string>
+    <string name="notif_channel_status">VPN</string>
+    <string name="notif_channel_status_desc">Статус подключения</string>
+    <string name="notif_channel_alerts">Оповещения VPN</string>
+    <string name="notif_channel_alerts_desc">Обрыв и ошибки соединения</string>
+    <string name="notif_connecting">Подключение…</string>
+    <string name="notif_connected">Подключено</string>
+    <string name="notif_connected_ping">Подключено · %d мс</string>
+</resources>

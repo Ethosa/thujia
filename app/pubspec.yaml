@@ -1,0 +1,66 @@
+name: vpn_mastery
+description: Personal multi-protocol VPN client powered by sing-box libbox.
+publish_to: "none"
+version: 1.10.0+100
+
+environment:
+  sdk: ^3.12.1
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  ffi: ^2.1.4
+  http: ^1.4.0
+  shared_preferences: ^2.5.3
+  path_provider: ^2.1.5
+  file_picker: ^12.1.1
+  uuid: ^4.6.0
+  yaml: ^3.1.3
+  mobile_scanner: ^7.4.0
+  share_plus: ^13.3.0
+  local_auth: ^2.3.0
+  dynamic_color: ^1.8.1
+  flag: ^7.0.2
+  qr_flutter: ^4.1.0
+  silky_scroll: ^2.6.4
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  flutter_launcher_icons: ^0.14.4
+
+flutter_launcher_icons:
+  android: true
+  ios: true
+  image_path: assets/icon/thujia.png
+  adaptive_icon_background: "#0E1410"
+  adaptive_icon_foreground: assets/icon/thujia.png
+  windows:
+    generate: true
+    image_path: assets/icon/thujia.png
+    icon_size: 256
+  linux:
+    generate: true
+    image_path: assets/icon/thujia.png
+  macos:
+    generate: true
+    image_path: assets/icon/thujia.png
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/icon/thujia.png
+    - assets/licenses/mieru-GPL-3.0.txt
+    - assets/licenses/qwdtt-GPL-3.0.txt
+    - assets/licenses/csqtt-PolyForm-Noncommercial-1.0.0.txt
+    - assets/licenses/openflux-GPL-3.0.txt
+    - assets/licenses/mihomo-GPL-3.0.txt
+    - assets/adblock_domains.txt
+    # Tiny sing-box Russia rule-sets only. geoip.dat / geosite.dat (~90 MB)
+    # stay on disk for desktop packaging — download on the phone if Xray
+    # needs them (Settings → GeoData).
+    - assets/geodata/manifest.json
+    - assets/geodata/geoip-ru.srs
+    - assets/geodata/geosite-ru-available-only-inside.srs

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tile_label">Thujia</string>
+    <string name="tile_connecting">Connecting…</string>
+    <string name="tile_connected">Connected</string>
+    <string name="tile_disconnected">Disconnected</string>
+    <string name="shortcut_connect">Connect</string>
+    <string name="shortcut_disconnect">Disconnect</string>
+    <string name="notif_channel_status">VPN</string>
+    <string name="notif_channel_status_desc">Connection status</string>
+    <string name="notif_channel_alerts">VPN alerts</string>
+    <string name="notif_channel_alerts_desc">Drops and connection errors</string>
+    <string name="notif_connecting">Connecting…</string>
+    <string name="notif_connected">Connected</string>
+    <string name="notif_connected_ping">Connected · %d ms</string>
+</resources>

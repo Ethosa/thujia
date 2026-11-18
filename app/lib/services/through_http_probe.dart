@@ -1,0 +1,174 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:vpn_mastery/services/ping_service.dart';
+import 'package:vpn_mastery/services/speed_probe.dart';
+import 'package:vpn_mastery/services/through_probe_result.dart';
+
+/// HTTP CONNECT through a local HTTP/mixed inbound (Xray `http-in`, sing-box mixed).
+///
+/// Dart [HttpClient] cannot speak SOCKS5; this path is for HTTP proxies only.
+Future<ThroughProbeResult> probeThroughLocalHttp({
+  required String url,
+  required int listenPort,
+  bool measureLatency = true,
+  bool measureSpeed = false,
+  Duration timeout = const Duration(seconds: 5),
+}) async {
+  return _probeThroughHttpClient(
+    url: url,
+    measureLatency: measureLatency,
+    measureSpeed: measureSpeed,
+    timeout: timeout,
+    findProxy: (_) => 'PROXY 127.0.0.1:$listenPort',
+  );
+}
+
+/// HTTP via the OS default route (live AWG / WireGuard TUN).
+Future<ThroughProbeResult> probeThroughDirectHttp({
+  required String url,
+  bool measureLatency = true,
+  bool measureSpeed = false,
+  Duration timeout = const Duration(seconds: 8),
+}) async {
+  return _probeThroughHttpClient(
+    url: url,
+    measureLatency: measureLatency,
+    measureSpeed: measureSpeed,
+    timeout: timeout,
+    findProxy: (_) => 'DIRECT',
+  );
+}
+
+/// True when [statusCode] means the through-path reached a real origin.
+bool isThroughProbeStatusOk(int statusCode, {String? url}) =>
+    url != null && isGenerate204Url(url)
+        ? statusCode == 204
+        : statusCode >= 200 && statusCode < 400;
+
+/// Prefer HEAD only for empty generate_204-style probes; HTML sites need GET.
+bool preferHeadForThroughUrl(String url) {
+  final path = (Uri.tryParse(url)?.path ?? '').toLowerCase();
+  return path.contains('generate_204') || path.contains('generate204');
+}
+
+Future<ThroughProbeResult> _probeThroughHttpClient({
+  required String url,
+  required bool measureLatency,
+  required bool measureSpeed,
+  required Duration timeout,
+  required String Function(Uri) findProxy,
+}) async {
+  if (!measureLatency && !measureSpeed) return const ThroughProbeResult();
+  final client = HttpClient();
+  client.connectionTimeout = timeout;
+  client.findProxy = findProxy;
+  try {
+    int? latencyMs;
+    if (measureLatency) {
+      // TTFB only — do not download HTML (t.me / Instagram / YouTube).
+      if (preferHeadForThroughUrl(url)) {
+        latencyMs = await probeHttpStatus(
+          client,
+          url,
+          method: 'HEAD',
+          timeout: timeout,
+        );
+      }
+      latencyMs ??= await probeHttpStatus(
+        client,
+        url,
+        method: 'GET',
+        timeout: timeout,
+      );
+      if (latencyMs == null) return const ThroughProbeResult();
+    }
+    double? mbps;
+    if (measureSpeed) {
+      mbps = await probeDownloadMbps(client);
+    }
+    return ThroughProbeResult(latencyMs: latencyMs, mbps: mbps);
+  } catch (_) {
+    return const ThroughProbeResult();
+  } finally {
+    client.close(force: true);
+  }
+}
+
+Future<int?> probeHttpStatus(
+  HttpClient client,
+  String url, {
+  required String method,
+  required Duration timeout,
+}) async {
+  try {
+    final sw = Stopwatch()..start();
+    final req = await client.openUrl(method, Uri.parse(url)).timeout(timeout);
+    req.followRedirects = false;
+    final res = await req.close().timeout(timeout);
+    sw.stop();
+    final code = res.statusCode;
+    // Abort body download — latency is time-to-status, not full page.
+    try {
+      (await res.detachSocket().timeout(
+        const Duration(milliseconds: 200),
+      )).destroy();
+    } catch (_) {
+      // Connection may already be closed; ignore.
+    }
+    if (isThroughProbeStatusOk(code, url: url)) {
+      // Verified HTTP status through the proxy — not a fake local 1 ms echo.
+      return sanitizePingMs(sw.elapsedMilliseconds);
+    }
+    return null;
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Public IP via the OS default route (live TUN when connected).
+Future<String?> fetchPublicIp({
+  Duration timeout = const Duration(seconds: 6),
+}) async {
+  final client = HttpClient();
+  client.connectionTimeout = timeout;
+  client.findProxy = (_) => 'DIRECT';
+  try {
+    final req = await client
+        .getUrl(Uri.parse('https://api.ipify.org'))
+        .timeout(timeout);
+    final res = await req.close().timeout(timeout);
+    if (res.statusCode < 200 || res.statusCode >= 400) return null;
+    final body = (await res.transform(utf8.decoder).join()).trim();
+    if (body.isEmpty || body.length > 64) return null;
+    if (body.contains(' ') || body.contains('<')) return null;
+    return body;
+  } catch (_) {
+    return null;
+  } finally {
+    client.close(force: true);
+  }
+}
+
+Future<double?> probeDownloadMbps(HttpClient client) async {
+  try {
+    final req = await client
+        .getUrl(Uri.parse(SpeedProbe.probeUrl))
+        .timeout(const Duration(seconds: 4));
+    req.headers.set(HttpHeaders.userAgentHeader, 'ThujiaSpeed/1.0');
+    final res = await req.close().timeout(const Duration(seconds: 8));
+    if (res.statusCode < 200 || res.statusCode >= 400) return null;
+    var total = 0;
+    final sw = Stopwatch();
+    await for (final chunk in res.timeout(const Duration(seconds: 8))) {
+      if (chunk.isEmpty) continue;
+      if (!sw.isRunning) sw.start();
+      total += chunk.length;
+      if (total >= SpeedProbe.probeBytes) break;
+    }
+    sw.stop();
+    return transferMbps(bytes: total, elapsedMs: sw.elapsedMilliseconds);
+  } catch (_) {
+    return null;
+  }
+}

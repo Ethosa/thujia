@@ -1,0 +1,9 @@
+-keep class go.** { *; }
+-keep class io.nekohasekai.libbox.** { *; }
+-keep class com.adguard.trusttunnel.** { *; }
+-keep class mobile.** { *; }
+-dontwarn go.**
+-dontwarn io.nekohasekai.libbox.**
+-dontwarn org.slf4j.**
+-dontwarn ch.qos.logback.**
+-dontwarn mobile.**

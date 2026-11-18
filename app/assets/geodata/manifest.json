@@ -1,0 +1,24 @@
+{
+  "files": {
+    "geoip.dat": {
+      "bytes": 18671837,
+      "sha256": "1befb7b23beca93aa2df894cdd0e04d91d59d425f413864f8664ec1eec1b7df5",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/geoip.dat"
+    },
+    "geosite.dat": {
+      "bytes": 73703302,
+      "sha256": "76fdbe01687a6cc7683b50c38ceea84941458e8371d215918daf555665a537cd",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/geosite.dat"
+    },
+    "geoip-ru.srs": {
+      "bytes": 106218,
+      "sha256": "f7e6e235668a68f1d691b886c1b002d8aa8d12d021cebdff178067e4c8095e8f",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geoip/geoip-ru.srs"
+    },
+    "geosite-ru-available-only-inside.srs": {
+      "bytes": 1281,
+      "sha256": "d6ba57d47d190897a9f4445fd2d19e180de1d97322ba2ab60c16af6e05b49202",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-ru-available-only-inside.srs"
+    }
+  }
+}

@@ -1,0 +1,244 @@
+import 'package:flutter/material.dart';
+import 'package:vpn_mastery/platform/host.dart';
+import 'package:vpn_mastery/widgets/desktop_metrics.dart';
+
+class SettingsGroup extends StatelessWidget {
+  const SettingsGroup({
+    super.key,
+    required this.children,
+    this.title,
+    this.subtitle,
+    this.icon,
+  });
+
+  final String? title;
+  final String? subtitle;
+  final IconData? icon;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final heading = title != null || subtitle != null || icon != null;
+    final desktop = isDesktopHost;
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: desktop ? 0 : 18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (heading)
+            Padding(
+              padding: EdgeInsets.fromLTRB(desktop ? 16 : 4, 2, 16, 8),
+              child: Row(
+                crossAxisAlignment: subtitle != null
+                    ? CrossAxisAlignment.start
+                    : CrossAxisAlignment.center,
+                children: [
+                  if (icon != null) ...[
+                    if (desktop)
+                      Icon(icon, size: 20, color: scheme.primary)
+                    else
+                      SettingsLeadingIcon(icon!),
+                    SizedBox(width: desktop ? 8 : 10),
+                  ],
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (title != null)
+                          Padding(
+                            padding: EdgeInsets.only(
+                              top: !desktop &&
+                                      icon != null &&
+                                      subtitle != null
+                                  ? 6
+                                  : desktop && subtitle != null
+                                  ? 1
+                                  : 0,
+                            ),
+                            child: Text(
+                              title!,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                color: scheme.onSurface,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 0.2,
+                              ),
+                            ),
+                          ),
+                        if (subtitle != null) ...[
+                          if (title != null) const SizedBox(height: 4),
+                          Text(
+                            subtitle!,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                              height: 1.35,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          Card(
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var i = 0; i < children.length; i++) ...[
+                  if (i > 0)
+                    Divider(
+                      height: 1,
+                      indent: 16,
+                      endIndent: 16,
+                      color: theme.colorScheme.outline.withValues(alpha: 0.12),
+                    ),
+                  children[i],
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class SettingsLeadingIcon extends StatelessWidget {
+  const SettingsLeadingIcon(this.icon, {super.key});
+
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final desktop = isDesktopHost;
+    final scale = desktop ? desktopUiScaleOf(context) : 1.0;
+    final box = (desktop ? 40.0 : 32.0) * scale;
+    final glyph = (desktop ? 22.0 : 18.0) * scale;
+    return Container(
+      width: box,
+      height: box,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: scheme.primary.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(desktop ? 11 : 9),
+      ),
+      child: Icon(icon, color: scheme.primary, size: glyph),
+    );
+  }
+}
+
+class SettingsChoiceTile extends StatelessWidget {
+  const SettingsChoiceTile({
+    super.key,
+    required this.title,
+    required this.selected,
+    required this.onTap,
+    this.subtitle,
+    this.icon,
+    this.leading,
+    this.enabled = true,
+  });
+
+  final String title;
+  final String? subtitle;
+  final bool selected;
+  final VoidCallback onTap;
+  final IconData? icon;
+  final Widget? leading;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return ListTile(
+      leading: leading ?? (icon == null ? null : SettingsLeadingIcon(icon!)),
+      title: Text(title),
+      subtitle: subtitle == null ? null : Text(subtitle!),
+      trailing: selected
+          ? Icon(Icons.check_rounded, color: scheme.primary)
+          : const SizedBox(width: 24),
+      selected: selected,
+      enabled: enabled,
+      onTap: enabled ? onTap : null,
+    );
+  }
+}
+
+class SettingsNavCard extends StatelessWidget {
+  const SettingsNavCard({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Material(
+      color: scheme.surfaceContainerHigh,
+      borderRadius: BorderRadius.circular(12),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        hoverColor: scheme.onSurface.withValues(alpha: 0.05),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              SettingsLeadingIcon(icon),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      subtitle,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                        height: 1.35,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Icon(
+                Icons.chevron_right_rounded,
+                size: desktopIconSize(context, 24),
+                color: scheme.onSurfaceVariant,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
