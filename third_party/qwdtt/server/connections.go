@@ -112,7 +112,11 @@ func handleConn(ctx context.Context, clientConn net.Conn, wgEndpoint string, wgD
 		hctx, hcancel := context.WithTimeout(ctx, 60*time.Second)
 		if err := dtlsConn.HandshakeContext(hctx); err != nil {
 			hcancel()
-			log.Printf("[DTLS] [ERR] Handshake failed from %s: %v", clientConn.RemoteAddr().String(), err)
+			// Диагностическая проба (netdiag.go) — не DTLS-клиент, ответ
+			// уже отправлен; это не ошибка рукопожатия.
+			if !strings.Contains(err.Error(), errDiagnosticProbe.Error()) {
+				log.Printf("[DTLS] [ERR] Handshake failed from %s: %v", clientConn.RemoteAddr().String(), err)
+			}
 			return
 		}
 		hcancel()
@@ -158,13 +162,7 @@ func handleConn(ctx context.Context, clientConn net.Conn, wgEndpoint string, wgD
 		entry, isGenPass := db.Passwords[password]
 		valid := isMainPass || (isGenPass && !isPasswordExpired(entry))
 
-		// Для сгенерированных паролей — проверяем привязку к устройству
-		if valid && !authorizeDeviceOwnerLocked(deviceID, password, isMainPass, entry) {
-			clientConn.Write([]byte("DENIED:device_mismatch"))
-			log.Printf("[WG] Отказ: устройство %s принадлежит другому доступу", deviceID)
-			dbMutex.Unlock()
-			return
-		} else if valid && isGenPass && entry.IsDeactivated {
+		if valid && isGenPass && entry.IsDeactivated {
 			clientConn.Write([]byte("DENIED:deactivated"))
 			log.Printf("[WG] Отказ: пароль %s деактивирован, запрос от %s", maskPassword(password), deviceID)
 			dbMutex.Unlock()
@@ -185,8 +183,8 @@ func handleConn(ctx context.Context, clientConn net.Conn, wgEndpoint string, wgD
 			dev, exists := db.Devices[deviceID]
 			if !exists {
 				dev = &ClientDevice{DeviceID: deviceID, IP: getNextIP()}
-				setDeviceOwner(dev, password)
 			}
+			setDeviceOwner(dev, password)
 			// Устройство могло быть создано раньше только Raw-путём
 			// (GETCONF_RAW, см. handleConnRaw) — там PrivKey/PubKey никогда
 			// не генерируются, только IP/RawIP. Без этой проверки такое
@@ -261,8 +259,7 @@ func handleConn(ctx context.Context, clientConn net.Conn, wgEndpoint string, wgD
 		if valid && isGenPass {
 			bound = passwordEntryHasDevice(entry, deviceID)
 		}
-		ownerAllowed := valid && authorizeDeviceOwnerLocked(deviceID, password, isMainPass, entry)
-		if !valid || !bound || !ownerAllowed {
+		if !valid || !bound {
 			dbMutex.Unlock()
 			clientConn.Write([]byte("DENIED:device_mismatch"))
 			return
@@ -364,6 +361,7 @@ func handleConn(ctx context.Context, clientConn net.Conn, wgEndpoint string, wgD
 			// handleConnRaw. WireGuard-пакеты всегда начинаются с байта
 			// типа сообщения 1-4, никогда не 0xFF.
 			if nn > 0 && (*b)[0] == 0xFF {
+				answerKeepalive(clientConn, nn)
 				continue
 			}
 			atomic.AddInt64(&totalBytesFromClient, int64(nn))
@@ -411,3 +409,18 @@ func handleConn(ctx context.Context, clientConn net.Conn, wgEndpoint string, wgD
 }
 
 const wrapKeyLen = 32
+
+// keepalivePong — ответ на keepalive клиента: один байт 0xFF. По нему
+// клиент понимает, что поток жив (go_client/session.go, проверка живости),
+// и снимает поток, на котором ответы перестали приходить. Ровно один байт:
+// все версии клиента такой пакет молча пропускают (n == 1 && b[0] == 0xFF),
+// старые тоже. На однобайтовые keepalive самых старых клиентов не отвечаем —
+// им ответ не нужен, и так исключён любой пинг-понг.
+var keepalivePong = []byte{0xFF}
+
+func answerKeepalive(conn net.Conn, n int) {
+	if n < 2 {
+		return
+	}
+	_, _ = conn.Write(keepalivePong)
+}

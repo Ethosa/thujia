@@ -25,10 +25,11 @@ SOCKS5 and HTTP CONNECT profiles can also use the bundled Mihomo sidecar when Mi
 ## Requirements (Windows)
 
 - Flutter 3.44+ (`flutter doctor` green for Android; Visual Studio **2019/2022** with the **Desktop development with C++** workload **and C++ CMake tools** for the Windows app)
-- Linux desktop: Flutter Linux GTK toolchain (`clang`, `cmake`, `ninja`, `libgtk-3-dev`) plus Go 1.22+
-- Android SDK + NDK (NDK **30** recommended for gomobile)
+- Linux desktop: Flutter Linux GTK toolchain (`clang`, `cmake`, `ninja`, `libgtk-3-dev`) plus Go (see below)
+- Android SDK + NDK **28.2.13676358** (r28c; the version Flutter 3.44 selects — `NDK_VERSION` in `versions.env`)
 - JDK 17 or 21
-- Go 1.22+ (libbox AAR or `sing-box` desktop binary)
+- Go **1.26.x** (`GO_VERSION` in `versions.env`; Go 1.27.2+ breaks tfo-go in sing-box/mihomo)
+- Git for Windows (the build scripts run `scripts/ci/fetch-sing-box.sh` through its bash), Rust/cargo for CSQTT
 
 ## Release signing (sideload)
 
@@ -148,17 +149,26 @@ Workflow [`.github/workflows/release.yml`](.github/workflows/release.yml) runs o
 | Windows | `windows-2022` | portable `.zip`, `-setup.exe` |
 | Apple | `macos-15` | `.ipa` (unsigned zip if no certs), `*-macos.zip` |
 
-Pinned versions: [`.github/versions.env`](.github/versions.env). CI clones sing-box at the SHA in [`core/sing-box.pin`](core/sing-box.pin) and applies [`core/patches/0001-thujia-libbox-xhttp.patch`](core/patches/0001-thujia-libbox-xhttp.patch).
+Pinned versions live only in [`.github/versions.env`](.github/versions.env).
+Build scripts clone sing-box at the pinned tag (the SHA it must resolve to is
+checked) and apply every patch in [`core/patches/`](core/patches) with
+`git apply`; any rejected hunk fails the build. Android/Dart version labels
+are generated from the same file: `py scripts/gen-core-versions.py`
+(`--check` in CI).
 
-Bundled core matrix for Thujia 1.6.8:
-- sing-box `v1.13.18` (`45ca32d…`) with the Thujia XHTTP patch;
-- Xray desktop `v26.9.30` and AndroidLibXrayLite `v26.9.30`;
-- Mihomo `v1.19.31`;
-- TrustTunnel desktop `v1.1.7`; Android `v1.0.1.3731-release` is the
+Bundled core matrix (checked 2026-11-18):
+- sing-box `v1.14.4` with the Thujia XHTTP patch and the REALITY
+  X25519MLKEM768 fix (current Xray REALITY servers reject ClientHellos
+  without it);
+- Xray desktop and AndroidLibXrayLite `v26.11.9`;
+- Mihomo `v1.19.34`;
+- TrustTunnel desktop `v1.1.12`; Android `v1.0.1.3731-release` is the
   newest publicly downloadable Android artifact (newer AARs require
   authenticated GitHub Packages access);
-- Mieru `v3.38.0`, qWDTT `v1.4.4`, olcRTC `54bd269…`, OpenFlux `ba31d0fc…`;
-- AmneziaWG Go `v3.1.20260828`, Windows module `v3.1.20260814`,
+- Mieru `v3.39.0`, qWDTT `v1.4.5`, olcRTC `f3ad8fb…`, OpenFlux `v0.17.1`;
+- CSQTT `2.1.9` (2.5.0 changed the wire protocol and no longer talks to
+  2.1.x servers; upstream support has ended);
+- AmneziaWG Go `v3.1.20261116`, Windows module `v3.1.20260814`,
   Android Maven adapter `2.3.7`.
 
 Downloaded release assets are checked against SHA-256 pins before use.
@@ -190,8 +200,7 @@ Without them, Android uses the debug keystore and Apple produces unsigned artifa
 ```
 vpn_mastery/
   app/                 Flutter client (android, ios, macos, windows, linux)
-  core/sing-box.pin    pinned SagerNet sing-box SHA (clone is gitignored)
-  core/patches/        Thujia diffs applied in CI
+  core/patches/        Thujia diffs applied on top of the pinned sing-box tag
   core/scripts/        libbox helpers
   scripts/             APK, Windows, Linux, Apple, mihomo fetch, keystore, CI
   .github/workflows/   release.yml

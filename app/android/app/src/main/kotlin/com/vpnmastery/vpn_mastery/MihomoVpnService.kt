@@ -10,7 +10,7 @@ class MihomoVpnService : BinaryHevVpnService() {
         const val ACTION_STOP = "com.vpnmastery.vpn_mastery.MIHOMO_STOP"
         const val ACTION_UPDATE_NOTIF = "com.vpnmastery.vpn_mastery.MIHOMO_UPDATE_NOTIF"
         const val SOCKS_PORT = 10813
-        const val BUNDLED_VERSION = "v1.19.30"
+        const val BUNDLED_VERSION = CoreVersions.MIHOMO
     }
 
     override val coreId = "mihomo"

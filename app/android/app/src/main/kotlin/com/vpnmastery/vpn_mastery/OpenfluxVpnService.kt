@@ -11,7 +11,7 @@ class OpenfluxVpnService : BinaryHevVpnService() {
         const val ACTION_STOP = "com.vpnmastery.vpn_mastery.OPENFLUX_STOP"
         const val ACTION_UPDATE_NOTIF = "com.vpnmastery.vpn_mastery.OPENFLUX_UPDATE_NOTIF"
         const val SOCKS_PORT = 10816
-        const val BUNDLED_VERSION = "ba31d0fc"
+        const val BUNDLED_VERSION = CoreVersions.OPENFLUX
     }
 
     override val coreId = "openflux"

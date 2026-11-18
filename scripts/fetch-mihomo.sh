@@ -2,17 +2,16 @@
 # Fetch pinned MetaCubeX/mihomo binaries (Android jniLibs + Linux + optional Windows).
 #
 #   bash scripts/fetch-mihomo.sh
-#   MIHOMO_VERSION=v1.19.31 bash scripts/fetch-mihomo.sh
+#   MIHOMO_VERSION=vX.Y.Z bash scripts/fetch-mihomo.sh   (needs matching *_SHA256 too)
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 if [[ -f "$ROOT/.github/versions.env" ]]; then
   set -a
   # shellcheck disable=SC1091
-  # shellcheck disable=SC1091
   . <(sed 's/\r$//' "$ROOT/.github/versions.env")
   set +a
 fi
-VERSION="${MIHOMO_VERSION:-v1.19.31}"
+VERSION="${MIHOMO_VERSION:?MIHOMO_VERSION missing in .github/versions.env}"
 BASE="https://github.com/MetaCubeX/mihomo/releases/download/${VERSION}"
 WIN_BIN="$ROOT/app/windows/bin"
 LINUX_BIN="$ROOT/app/linux/bin"
@@ -42,9 +41,10 @@ fetch_gz() {
     echo "SHA-256 mismatch for $url (expected $expected, got $actual)" >&2
     exit 1
   fi
-  gzip -dc "$dest.gz" >"$dest"
+  gzip -dc "$dest.gz" >"$dest.tmp"
   rm -f "$dest.gz"
-  chmod +x "$dest" || true
+  chmod +x "$dest.tmp" || true
+  mv -f "$dest.tmp" "$dest"
 }
 
 write_ver() {
@@ -87,7 +87,11 @@ if command -v unzip >/dev/null 2>&1; then
   TMPDIR="${TMPDIR:-/tmp}"
   zip="${TMPDIR}/mihomo-windows-amd64-compatible.zip"
   echo "GET $BASE/mihomo-windows-amd64-compatible-${VERSION}.zip"
-  if curl -fsSL -o "$zip" "$BASE/mihomo-windows-amd64-compatible-${VERSION}.zip"; then
+  if ! curl -fsSL -o "$zip" "$BASE/mihomo-windows-amd64-compatible-${VERSION}.zip"; then
+    echo "Failed to download Windows mihomo ${VERSION}" >&2
+    exit 1
+  fi
+  {
     actual="$(sha256sum "$zip" | awk '{print $1}')"
     if [[ -z "${MIHOMO_WINDOWS_SHA256:-}" ||
       "${actual,,}" != "${MIHOMO_WINDOWS_SHA256,,}" ]]; then
@@ -98,15 +102,18 @@ if command -v unzip >/dev/null 2>&1; then
     rm -rf "$extract"
     mkdir -p "$extract"
     unzip -qo "$zip" -d "$extract"
-    exe="$(find "$extract" -name 'mihomo.exe' -o -name '*.exe' | head -n1)"
-    if [[ -n "$exe" ]]; then
-      cp -f "$exe" "$WIN_BIN/mihomo.exe"
-      write_ver "$WIN_BIN/mihomo.exe"
-      echo "OK  app/windows/bin/mihomo.exe"
+    exe="$(find "$extract" -name 'mihomo*.exe' | head -n1)"
+    if [[ -z "$exe" ]]; then
+      echo "mihomo.exe not found in Windows archive" >&2
+      exit 1
     fi
-  else
-    echo "NOTE: skip Windows mihomo (download failed)"
-  fi
+    cp -f "$exe" "$WIN_BIN/mihomo.exe"
+    write_ver "$WIN_BIN/mihomo.exe"
+    rm -rf "$extract" "$zip"
+    echo "OK  app/windows/bin/mihomo.exe"
+  }
+else
+  echo "NOTE: unzip not installed — Windows mihomo.exe not refreshed"
 fi
 
 echo "Pinned $VERSION"

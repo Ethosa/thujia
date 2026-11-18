@@ -17,7 +17,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-const version = "amneziawg-go thujia-sidecar v3.1.20260828"
+const version = "amneziawg-go thujia-sidecar v3.1.20261116"
 
 func main() {
 	log.SetFlags(0)

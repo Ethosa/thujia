@@ -5,7 +5,8 @@
 #   bash scripts/build-apple.sh ios
 #   bash scripts/build-apple.sh macos
 #
-# Libbox.xcframework is built from pinned sing-box when missing.
+# Libbox.xcframework is rebuilt whenever the pinned sing-box tag or the
+# Thujia patch set changes (stamp next to the framework).
 # Without Apple signing secrets: unsigned .app / Payload zip.
 set -euo pipefail
 # shellcheck source=ci/common.sh
@@ -31,17 +32,26 @@ command -v python3 >/dev/null || py_bin="python"
 "$py_bin" "$ROOT/scripts/ci/inject-apple-network-extensions.py"
 
 XCFW="$ROOT/app/apple/Libbox.xcframework"
-if [[ ! -d "$XCFW" ]]; then
+XCFW_STAMP="$ROOT/app/apple/Libbox.xcframework.stamp"
+want_stamp="$(cat "$ROOT/core/sing-box/.git/.thujia-patches")"
+if [[ ! -d "$XCFW" || "$(cat "$XCFW_STAMP" 2>/dev/null || true)" != "$want_stamp" ]]; then
   echo "Building Libbox.xcframework (ios,iossimulator,macos)..."
+  : "${GOMOBILE_VERSION:?GOMOBILE_VERSION missing in versions.env}"
+  go install "github.com/sagernet/gomobile/cmd/gomobile@$GOMOBILE_VERSION"
+  go install "github.com/sagernet/gomobile/cmd/gobind@$GOMOBILE_VERSION"
   (
     cd "$ROOT/core/sing-box"
+    rm -rf Libbox.xcframework
     go run ./cmd/internal/build_libbox -target apple -platform "ios,iossimulator,macos"
   )
-  mkdir -p "$ROOT/app/apple"
-  if [[ -d "$ROOT/core/sing-box/Libbox.xcframework" ]]; then
-    rm -rf "$XCFW"
-    mv "$ROOT/core/sing-box/Libbox.xcframework" "$XCFW"
+  if [[ ! -d "$ROOT/core/sing-box/Libbox.xcframework" ]]; then
+    echo "build_libbox did not produce Libbox.xcframework" >&2
+    exit 1
   fi
+  mkdir -p "$ROOT/app/apple"
+  rm -rf "$XCFW"
+  mv "$ROOT/core/sing-box/Libbox.xcframework" "$XCFW"
+  printf '%s' "$want_stamp" >"$XCFW_STAMP"
 fi
 
 split_debug="$ROOT/build/apple-debug-info"

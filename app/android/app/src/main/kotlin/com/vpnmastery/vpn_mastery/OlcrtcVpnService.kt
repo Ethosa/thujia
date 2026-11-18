@@ -48,7 +48,7 @@ class OlcrtcVpnService : VpnService() {
         private const val TUN_PREFIX = 30
         private const val READY_TIMEOUT_MS = 60_000
         private const val STOP_TIMEOUT_MS = 5_000
-        const val BUNDLED_VERSION = "54bd269"
+        const val BUNDLED_VERSION = CoreVersions.OLCRTC
 
         @JvmStatic
         @Volatile

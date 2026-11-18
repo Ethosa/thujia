@@ -37,7 +37,7 @@ class TrustTunnelVpnService : Service(), AppNotifier {
         private const val TAG = "TrustTunnelVpn"
         const val NOTIFICATION_ID = VpnNotifications.TRUSTTUNNEL
         private const val STATUS_ACTION = "com.vpnmastery.vpn_mastery.STATUS"
-        const val BUNDLED_VERSION = "v1.0.1.3731-release"
+        const val BUNDLED_VERSION = CoreVersions.TRUSTTUNNEL
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())

@@ -1,9 +1,9 @@
 olcRTC Android engine (WTFPL) + olcbox integration pattern (MIT)
 
-Native gomobile library and Java bindings come from the public
-olcbox 1.0.123 arm64 APK (MIT), which builds
-https://github.com/openlibrecommunity/olcrtc at commit
-189d16c093c4f721376afb5eaa0213d132a11242.
+Native gomobile library and Java bindings are built by
+scripts/ci/build-olcrtc-android.sh from
+https://github.com/openlibrecommunity/olcrtc at the commit pinned as
+OLCRTC_SHA in .github/versions.env.
 
   https://github.com/alananisimov/olcbox
   https://github.com/openlibrecommunity/olcrtc

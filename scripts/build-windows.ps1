@@ -1,4 +1,4 @@
-# Build Thujia for Windows (sing-box TUN + Wintun).
+﻿# Build Thujia for Windows (sing-box TUN + Wintun).
 #
 #   .\scripts\build-windows.bat
 #   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-windows.ps1
@@ -7,15 +7,19 @@
 #   dist/<version>/thujia-<version>-windows-x64/              portable folder
 #   dist/<version>/thujia-<version>-windows-x64-setup.exe     Inno Setup (unless -SkipInstaller)
 #
-# Requires: Flutter (Visual Studio C++ desktop workload), Go 1.22+
+# Requires: Flutter (Visual Studio C++ desktop workload), Go (GO_VERSION in
+# .github/versions.env), Git for Windows (bash), Rust (cargo) for csqtt.
 #
 # Size notes:
 # - sing-box uses slim DEFAULT_BUILD_TAGS_WINDOWS (no Tailscale/OpenVPN/...).
 # - flag SVGs are pruned to 1x1 countries we ship.
 # - Flutter release uses --tree-shake-icons --obfuscate --split-debug-info.
 #
-# sing-box is rebuilt when app/windows/bin/sing-box.build-tags.txt does not
-# match core/sing-box/release/DEFAULT_BUILD_TAGS_WINDOWS (or -ForceSingBox).
+# sing-box is cloned at SINGBOX_VERSION + core/patches/*.patch
+# (scripts/ci/fetch-sing-box.sh) and rebuilt when the tag, the patch set or
+# release/DEFAULT_BUILD_TAGS_WINDOWS change (or -ForceSingBox).
+# Every sidecar is required: a failed build stops the script instead of
+# shipping a package with a core silently missing.
 
 param(
     [switch]$ForceSingBox,
@@ -42,7 +46,8 @@ Get-Content (Join-Path $Root '.github\versions.env') | ForEach-Object {
 $XrayVersion = $Versions['XRAY_VERSION']
 $MihomoVersion = $Versions['MIHOMO_VERSION']
 $TrustTunnelVersion = $Versions['TRUSTTUNNEL_VERSION']
-$WintunVersion = '0.14.1'
+$WintunVersion = $Versions['WINTUN_VERSION']
+if (-not $WintunVersion) { throw 'WINTUN_VERSION missing in .github/versions.env' }
 $WintunZipUrl = "https://www.wintun.net/builds/wintun-$WintunVersion.zip"
 
 function Assert-FileSha256 {
@@ -79,19 +84,46 @@ function Get-AppVersionInfo {
 }
 
 function Get-SingBoxVersion {
-    if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
-        return 'unknown'
+    # Pinned tag, not `git describe`: the patched tree is always "dirty".
+    return $Versions['SINGBOX_VERSION'].TrimStart('v')
+}
+
+function Invoke-GitBash {
+    param([Parameter(Mandatory = $true)][string]$Script)
+    $bash = Join-Path $env:ProgramFiles 'Git\bin\bash.exe'
+    if (-not (Test-Path $bash)) {
+        $cmd = Get-Command bash -ErrorAction SilentlyContinue
+        # System32\bash.exe is WSL, which cannot see Windows Go/git state.
+        if ($cmd -and $cmd.Source -notmatch '(?i)\\System32\\') { $bash = $cmd.Source }
     }
-    Push-Location $SingBoxSrc
-    try {
-        $described = git describe --tags --always --dirty 2>$null
-        if ($LASTEXITCODE -eq 0 -and $described) {
-            return ([string]$described).Trim()
-        }
-    } finally {
-        Pop-Location
+    if (-not (Test-Path $bash)) { throw "Git for Windows bash is required for $Script" }
+    & $bash $Script
+    if ($LASTEXITCODE -ne 0) { throw "$Script failed ($LASTEXITCODE)" }
+}
+
+function Ensure-GitSource {
+    param(
+        [Parameter(Mandatory = $true)][string]$Name,
+        [string]$Repo,
+        [string]$Sha,
+        [Parameter(Mandatory = $true)][string]$Dest
+    )
+    if (-not $Sha -or -not $Repo) { throw "$Name repo/SHA is not pinned in versions.env" }
+    if (Test-Path (Join-Path $Dest '.git')) {
+        $current = "$(& git -C $Dest rev-parse HEAD 2>$null)".Trim()
+        $dirty = "$(& git -C $Dest status --porcelain --untracked-files=no 2>$null)".Trim()
+        if ($current -eq $Sha -and -not $dirty) { return }
     }
-    return 'unknown'
+    Write-Host "Fetching $Name @ $Sha"
+    if (Test-Path $Dest) { Remove-Item $Dest -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path (Split-Path $Dest) | Out-Null
+    & git init -q $Dest
+    if ($LASTEXITCODE -ne 0) { throw "git init $Name failed" }
+    & git -C $Dest remote add origin $Repo
+    & git -C $Dest fetch -q --depth 1 origin $Sha
+    if ($LASTEXITCODE -ne 0) { throw "git fetch $Name failed" }
+    & git -C $Dest -c advice.detachedHead=false checkout -q --force FETCH_HEAD
+    if ($LASTEXITCODE -ne 0) { throw "git checkout $Name failed" }
 }
 
 function Write-ExeVersion {
@@ -138,11 +170,16 @@ $versionCode = $appVer.Code
 
 $singBox = Join-Path $BinDir 'sing-box.exe'
 $stamp = Join-Path $BinDir 'sing-box.build-tags.txt'
+# Clone/patch at the pinned tag (no-op when already current).
+Invoke-GitBash -Script (Join-Path $Root 'scripts/ci/fetch-sing-box.sh')
+$patchStamp = ''
+$patchStampFile = Join-Path $SingBoxSrc '.git\.thujia-patches'
+if (Test-Path $patchStampFile) { $patchStamp = (Get-Content -Path $patchStampFile -Raw).Trim() }
 if (-not (Test-Path $TagsFile)) {
     throw "Missing $TagsFile"
 }
 $tags = (Get-Content -Path $TagsFile -Raw).Trim()
-$singBoxBuildStamp = "$($Versions['SINGBOX_SHA'])`n$tags"
+$singBoxBuildStamp = "$patchStamp`n$tags"
 $ldflagsShared = ''
 if (Test-Path $LdflagsFile) {
     $ldflagsShared = (Get-Content -Path $LdflagsFile -Raw).Trim()
@@ -179,13 +216,8 @@ if ($needSingBox) {
         Pop-Location
     }
     Set-Content -Path $stamp -Value $singBoxBuildStamp -Encoding UTF8
-    Write-ExeVersion -ExePath $singBox -VersionArgs @('version', '-n')
-    if (-not (Test-Path (Join-Path $BinDir 'sing-box.version.txt'))) {
-        Write-ExeVersion -ExePath $singBox
-    }
-} elseif (-not (Test-Path (Join-Path $BinDir 'sing-box.version.txt'))) {
-    Write-ExeVersion -ExePath $singBox -VersionArgs @('version', '-n')
 }
+Write-ExeVersion -ExePath $singBox -VersionArgs @('version', '-n')
 
 $adblockSrc = Join-Path $Root 'core\adblock'
 $adblockExe = Join-Path $BinDir 'thujia-adblock.exe'
@@ -206,18 +238,22 @@ try {
 Write-ExeVersion -ExePath $adblockExe -VersionArgs @('-version')
 
 $wintun = Join-Path $BinDir 'wintun.dll'
-if (-not (Test-Path $wintun)) {
-    Write-Host 'Downloading wintun.dll...'
+$wintunStamp = Join-Path $BinDir 'wintun.version.txt'
+if (-not (Test-Path $wintun) -or
+    -not (Test-PinnedVersion -VersionFile $wintunStamp -Expected $WintunVersion)) {
+    Write-Host "Downloading wintun.dll ($WintunVersion)..."
     $zip = Join-Path $env:TEMP "wintun-$WintunVersion.zip"
-    Invoke-WebRequest -Uri $WintunZipUrl -OutFile $zip
+    Invoke-WebRequest -Uri $WintunZipUrl -OutFile $zip -UseBasicParsing
+    Assert-FileSha256 -Path $zip -Expected $Versions['WINTUN_SHA256']
     $extract = Join-Path $env:TEMP 'wintun-extract'
     if (Test-Path $extract) { Remove-Item $extract -Recurse -Force }
     Expand-Archive -Path $zip -DestinationPath $extract -Force
     $dll = Get-ChildItem -Path $extract -Recurse -Filter 'wintun.dll' |
-        Where-Object { $_.FullName -match 'amd64' } |
+        Where-Object { $_.FullName -match '\\amd64\\' } |
         Select-Object -First 1
     if (-not $dll) { throw 'wintun.dll (amd64) not found in zip' }
     Copy-Item $dll.FullName $wintun -Force
+    Set-Content -Path $wintunStamp -Value $WintunVersion -Encoding ascii
 }
 
 function Ensure-CronetDll {
@@ -226,8 +262,7 @@ function Ensure-CronetDll {
     $stamp = Join-Path $DestDir 'libcronet.version.txt'
     $verFile = Join-Path $SingBoxSrc '.github\CRONET_GO_VERSION'
     if (-not (Test-Path $verFile)) {
-        Write-Host 'NOTE: CRONET_GO_VERSION missing — Naive outbound will fail on Windows'
-        return
+        throw "Missing $verFile (sing-box checkout incomplete)"
     }
     $cronetVer = (Get-Content -Path $verFile -Raw).Trim()
     if ((Test-Path $dll) -and (Test-Path $stamp)) {
@@ -235,9 +270,17 @@ function Ensure-CronetDll {
         if ($prev -eq $cronetVer) { return }
     }
     Write-Host "Downloading libcronet.dll ($cronetVer) for Naive outbound..."
+    # Commit-addressed URL: content is fixed by the pinned cronet-go commit.
     $url = "https://raw.githubusercontent.com/SagerNet/cronet-go/$cronetVer/lib/windows_amd64/libcronet.dll"
-    Invoke-WebRequest -Uri $url -OutFile $dll
-    Set-Content -Path $stamp -Value $cronetVer -Encoding UTF8
+    $tmp = "$dll.tmp"
+    Invoke-WebRequest -Uri $url -OutFile $tmp -UseBasicParsing
+    $head = [IO.File]::ReadAllBytes($tmp)[0..1]
+    if ($head[0] -ne 0x4D -or $head[1] -ne 0x5A) {
+        Remove-Item $tmp -Force
+        throw 'libcronet.dll download is not a PE file (LFS pointer?)'
+    }
+    Move-Item $tmp $dll -Force
+    Set-Content -Path $stamp -Value $cronetVer -Encoding ascii
 }
 
 Ensure-CronetDll -DestDir $BinDir
@@ -245,7 +288,7 @@ Ensure-CronetDll -DestDir $BinDir
 $xray = Join-Path $BinDir 'xray.exe'
 $xrayVersionFile = Join-Path $BinDir 'xray.version.txt'
 if (-not (Test-Path $xray) -or
-    -not (Test-PinnedVersion -VersionFile $xrayVersionFile -Expected $XrayVersion)) {
+    -not (Test-PinnedVersion -VersionFile $xrayVersionFile -Expected $XrayVersion.TrimStart('v'))) {
     Write-Host "Downloading xray.exe ($XrayVersion)..."
     try {
         $zip = Join-Path $env:TEMP 'xray-windows-64.zip'
@@ -328,17 +371,13 @@ if (-not (Test-Path $awgGo) -and (Test-Path (Join-Path $awgSrc 'main.go'))) {
             $env:GOOS = 'windows'
             $env:GOARCH = 'amd64'
             go build -trimpath -ldflags='-s -w' -o $awgGo .
-            if ($LASTEXITCODE -ne 0) {
-                Write-Host 'amneziawg-go.exe build failed; AWG junk will fall back to sing-box WireGuard'
-            }
-        } catch {
-            Write-Host "amneziawg-go.exe build skipped: $($_.Exception.Message)"
+            if ($LASTEXITCODE -ne 0) { throw 'amneziawg-go.exe build failed' }
         } finally {
             Pop-Location
         }
-        if (Test-Path $awgGo) {
-            Write-ExeVersion -ExePath $awgGo -VersionArgs @('--version')
-        }
+        Write-ExeVersion -ExePath $awgGo -VersionArgs @('--version')
+    } else {
+        throw 'Go is required to build amneziawg-go.exe'
     }
 }
 
@@ -360,14 +399,11 @@ function Build-GoSidecar {
         Remove-Item $exe -Force
         Remove-Item $versionFile -Force -ErrorAction SilentlyContinue
     }
-    $pkgPath = Join-Path $SrcDir $Package
-    if (-not (Test-Path $pkgPath) -and -not (Test-Path $SrcDir)) {
-        Write-Host "NOTE: $Name source missing ($SrcDir) - sidecar will not ship"
-        return
+    if (-not (Test-Path $SrcDir)) {
+        throw "$Name source missing ($SrcDir)"
     }
     if (-not (Get-Command go -ErrorAction SilentlyContinue)) {
-        Write-Host "NOTE: Go missing, skip $Name"
-        return
+        throw "Go is required to build $Name"
     }
     Write-Host "Building $Name..."
     Push-Location $SrcDir
@@ -375,46 +411,31 @@ function Build-GoSidecar {
         $env:CGO_ENABLED = '0'
         $env:GOOS = 'windows'
         $env:GOARCH = 'amd64'
-        go build -trimpath -ldflags='-s -w' -o $exe $Package
-        if ($LASTEXITCODE -ne 0) {
-            Write-Host "$Name build failed; sidecar will be missing"
-            $global:LASTEXITCODE = 0
-        }
-    } catch {
-        Write-Host "$Name build skipped: $($_.Exception.Message)"
+        go build -trimpath -ldflags='-s -w -checklinkname=0' -o $exe $Package
+        if ($LASTEXITCODE -ne 0) { throw "$Name build failed" }
     } finally {
         Pop-Location
     }
-    if (Test-Path $exe) {
-        if ($ExpectedVersion) {
-            Set-Content -Path $versionFile -Value $ExpectedVersion -Encoding UTF8
-        } else {
-            Write-ExeVersion -ExePath $exe -VersionArgs $VersionArgs
-        }
+    if (-not (Test-Path $exe)) { throw "$Name missing after go build" }
+    # Sources are verified against versions.env before building (git HEAD for
+    # fetched trees, gen-core-versions.py --check for vendored ones), so the
+    # pinned version is the real one.
+    if ($ExpectedVersion) {
+        Set-Content -Path $versionFile -Value $ExpectedVersion -Encoding ascii
+    } else {
+        Write-ExeVersion -ExePath $exe -VersionArgs $VersionArgs
     }
 }
 
-function Ensure-OpenFluxSource {
-    $sha = $Versions['OPENFLUX_SHA']
-    $repo = $Versions['OPENFLUX_REPO']
-    if (-not $sha -or -not $repo) { throw 'OPENFLUX_SHA / OPENFLUX_REPO is not pinned' }
-    $dest = Join-Path $Root 'tmp_olcbox\openflux'
-    if (Test-Path (Join-Path $dest '.git')) {
-        $current = (& git -C $dest rev-parse HEAD 2>$null)
-        if ("$current".StartsWith($sha)) { return }
-    }
-    if (Test-Path $dest) { Remove-Item $dest -Recurse -Force }
-    New-Item -ItemType Directory -Force -Path (Split-Path $dest) | Out-Null
-    & git init $dest
-    if ($LASTEXITCODE -ne 0) { throw 'git init OpenFlux failed' }
-    & git -C $dest remote add origin $repo
-    & git -C $dest fetch --depth 1 origin $sha
-    if ($LASTEXITCODE -ne 0) { throw 'git fetch OpenFlux failed' }
-    & git -C $dest checkout --force FETCH_HEAD
-    if ($LASTEXITCODE -ne 0) { throw 'git checkout OpenFlux failed' }
-}
+Ensure-GitSource -Name 'OpenFlux' -Repo $Versions['OPENFLUX_REPO'] -Sha $Versions['OPENFLUX_SHA'] `
+    -Dest (Join-Path $Root 'tmp_olcbox\openflux')
+Ensure-GitSource -Name 'olcRTC' -Repo $Versions['OLCRTC_REPO'] -Sha $Versions['OLCRTC_SHA'] `
+    -Dest (Join-Path $Root 'tmp_olcbox\olcrtc')
+$py = Get-Command py -ErrorAction SilentlyContinue
+$pyExe = if ($py) { $py.Source } else { 'python' }
+& $pyExe (Join-Path $Root 'scripts\gen-core-versions.py') --check
+if ($LASTEXITCODE -ne 0) { throw 'Vendored sidecars / version labels do not match .github/versions.env' }
 
-Ensure-OpenFluxSource
 Build-GoSidecar -Name 'openflux.exe' -SrcDir (Join-Path $Root 'tmp_olcbox\openflux') `
     -Package '.' -ExpectedVersion $Versions['OPENFLUX_SHA']
 Build-GoSidecar -Name 'olcrtc.exe' -SrcDir (Join-Path $Root 'tmp_olcbox\olcrtc') `
@@ -622,8 +643,8 @@ if (Test-Path (Join-Path $BinDir 'mihomo.exe')) {
 foreach ($sidecar in @('amneziawg-go.exe', 'awg.exe', 'trusttunnel.exe', 'olcrtc.exe', 'mieru.exe', 'qwdtt.exe', 'csqtt.exe', 'openflux.exe', 'thujia-adblock.exe')) {
     $exe = Join-Path $BinDir $sidecar
     if (-not (Test-Path $exe)) {
-        Write-Host "NOTE: $sidecar not in $BinDir - place it there to ship in dist"
-        continue
+        if ($sidecar -eq 'awg.exe') { continue }  # optional amneziawg-windows CLI
+        throw "$sidecar missing in $BinDir"
     }
     $sidecarVersion = Join-Path $BinDir ([IO.Path]::GetFileNameWithoutExtension($sidecar) + '.version.txt')
     if (-not (Test-Path $sidecarVersion)) {

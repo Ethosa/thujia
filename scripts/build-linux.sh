@@ -98,16 +98,18 @@ echo "Thujia $version+$version_code (linux-amd64)"
 # --- sing-box ---
 singbox="$BIN_DIR/sing-box"
 tags="$(tr -d '\r' < "$TAGS_FILE" | tr -d '\n')"
-sb_ver="unknown"
-if [[ -d "$SINGBOX_SRC/.git" ]] && command -v git >/dev/null; then
-  sb_ver="$(git -C "$SINGBOX_SRC" describe --tags --always --dirty 2>/dev/null || echo unknown)"
-fi
+# Pinned tag, not `git describe`: the patched tree is always "dirty".
+sb_ver="${SINGBOX_VERSION#v}"
+# Clone/patch sing-box at the pinned tag (no-op when already current).
+bash "$ROOT/scripts/ci/fetch-sing-box.sh"
+sb_stamp="$(cat "$SINGBOX_SRC/.git/.thujia-patches" 2>/dev/null || true)
+$tags"
 ldflags_shared=""
 if [[ -f "$LDFLAGS_FILE" ]]; then
   ldflags_shared="$(tr -d '\r' < "$LDFLAGS_FILE" | tr -d '\n')"
 fi
 if [[ -x "$singbox" ]] &&
-  ! grep -qF "${SINGBOX_VERSION#v}" "$BIN_DIR/sing-box.version.txt" 2>/dev/null; then
+  [[ "$(cat "$BIN_DIR/sing-box.build-stamp.txt" 2>/dev/null || true)" != "$sb_stamp" ]]; then
   rm -f "$singbox" "$BIN_DIR/sing-box.version.txt"
 fi
 if [[ ! -x "$singbox" ]]; then
@@ -119,8 +121,27 @@ if [[ ! -x "$singbox" ]]; then
       -ldflags="-s -w -buildid= -X github.com/sagernet/sing-box/constant.Version=$sb_ver $ldflags_shared" \
       ./cmd/sing-box
   )
+  printf '%s' "$sb_stamp" >"$BIN_DIR/sing-box.build-stamp.txt"
 fi
 chmod +x "$singbox" || true
+
+# Naive outbound (with_purego): sing-box dlopens libcronet.so next to itself.
+cronet_ver="$(tr -d '\r\n' <"$SINGBOX_SRC/.github/CRONET_GO_VERSION")"
+cronet="$BIN_DIR/libcronet.so"
+if [[ ! -f "$cronet" ]] ||
+  [[ "$(cat "$BIN_DIR/libcronet.version.txt" 2>/dev/null || true)" != "$cronet_ver" ]]; then
+  echo "Downloading libcronet.so ($cronet_ver) for Naive outbound..."
+  # Commit-addressed URL: content is fixed by the pinned cronet-go commit.
+  curl -fsSL -o "$cronet.tmp" \
+    "https://raw.githubusercontent.com/SagerNet/cronet-go/${cronet_ver}/lib/linux_amd64/libcronet.so"
+  if [[ "$(head -c 4 "$cronet.tmp" | od -An -tx1 | tr -d ' \n')" != "7f454c46" ]]; then
+    rm -f "$cronet.tmp"
+    echo "libcronet.so download is not an ELF file (LFS pointer?)" >&2
+    exit 1
+  fi
+  mv -f "$cronet.tmp" "$cronet"
+  printf '%s\n' "$cronet_ver" >"$BIN_DIR/libcronet.version.txt"
+fi
 "$singbox" version -n >"$BIN_DIR/sing-box.version.txt" 2>/dev/null || \
   echo "$sb_ver" >"$BIN_DIR/sing-box.version.txt"
 
@@ -166,6 +187,10 @@ fi
 chmod +x "$mihomo" || true
 
 mihomo_arch="$BIN_DIR/mihomo-arch"
+if [[ -x "$mihomo_arch" ]] &&
+  ! grep -qF "$MIHOMO_VER" "$BIN_DIR/mihomo-arch.version.txt" 2>/dev/null; then
+  rm -f "$mihomo_arch" "$BIN_DIR/mihomo-arch.version.txt"
+fi
 if [[ ! -x "$mihomo_arch" ]]; then
   echo "Downloading mihomo $MIHOMO_VER (linux-amd64 / Arch)..."
   gz="$TMPDIR/mihomo-linux-amd64.gz"
@@ -174,6 +199,7 @@ if [[ ! -x "$mihomo_arch" ]]; then
   verify_sha256 "$gz" "$MIHOMO_LINUX_SHA256"
   gzip -dc "$gz" >"$mihomo_arch"
   chmod +x "$mihomo_arch"
+  echo "$MIHOMO_VER" >"$BIN_DIR/mihomo-arch.version.txt"
 fi
 
 # --- TrustTunnel ---
@@ -212,14 +238,14 @@ build_go_sidecar() {
     rm -f "$dest" "$BIN_DIR/$name.version.txt"
   fi
   if [[ ! -d "$src" ]]; then
-    echo "NOTE: $name source missing ($src) - sidecar will not ship"
-    return 0
+    echo "ERROR: $name source missing ($src)" >&2
+    exit 1
   fi
   echo "Building $name..."
   (
     cd "$src"
     export CGO_ENABLED=0 GOOS=linux GOARCH=amd64
-    go build -trimpath -ldflags='-s -w' -o "$dest" "$pkg"
+    go build -trimpath -ldflags='-s -w -checklinkname=0' -o "$dest" "$pkg"
   ) || {
     echo "ERROR: $name build failed (go=$(command -v go) $(go version 2>/dev/null || true))" >&2
     exit 1
@@ -234,6 +260,8 @@ build_go_sidecar() {
 }
 
 bash "$ROOT/scripts/ci/fetch-openflux.sh"
+bash "$ROOT/scripts/ci/fetch-olcrtc.sh"
+python3 "$ROOT/scripts/gen-core-versions.py" --check
 build_go_sidecar olcrtc "$ROOT/tmp_olcbox/olcrtc" ./cmd/olcrtc "$OLCRTC_SHA"
 build_go_sidecar openflux "$ROOT/tmp_olcbox/openflux" . "$OPENFLUX_SHA"
 build_go_sidecar mieru "$ROOT/third_party/mieru" ./cmd/mieru "$MIERU_VERSION"
@@ -319,6 +347,7 @@ fi
 cp -f "$singbox" "$bundle/sing-box"
 cp -f "$xray" "$bundle/xray"
 cp -f "$mihomo" "$bundle/mihomo"
+cp -f "$cronet" "$bundle/libcronet.so"
 chmod +x "$bundle/sing-box" "$bundle/xray" "$bundle/mihomo"
 geo_src="$APP_DIR/assets/geodata"
 geo_dest="$bundle/geodata"
@@ -472,15 +501,15 @@ EOF
 
   cache="${XDG_CACHE_HOME:-$HOME/.cache}/thujia-build"
   mkdir -p "$cache"
-  runtime="$cache/runtime-x86_64"
-  runtime_url="https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64"
-  if [[ ! -s "$runtime" ]] || [[ "$(head -c 4 "$runtime")" != $'\x7fELF' ]]; then
-    echo "Downloading AppImage type2 runtime..."
-    curl -fsSL -o "$runtime" "$runtime_url" || true
+  runtime="$cache/runtime-x86_64-${APPIMAGE_RUNTIME_VERSION}"
+  runtime_url="https://github.com/AppImage/type2-runtime/releases/download/${APPIMAGE_RUNTIME_VERSION}/runtime-x86_64"
+  if [[ ! -s "$runtime" ]]; then
+    echo "Downloading AppImage type2 runtime ${APPIMAGE_RUNTIME_VERSION}..."
+    curl -fsSL -o "$runtime.tmp" "$runtime_url"
+    mv -f "$runtime.tmp" "$runtime"
   fi
-  if [[ "$(head -c 4 "$runtime" 2>/dev/null)" != $'\x7fELF' ]]; then
-    echo "NOTE: skip AppImage (type2 runtime is not an ELF; check network)."
-  else
+  verify_sha256 "$runtime" "$APPIMAGE_RUNTIME_SHA256"
+  {
     squash="$TMPDIR/thujia-$$.squashfs"
     rm -f "$squash"
     mksquashfs_comp=( -comp gzip -b 256K )
@@ -493,7 +522,7 @@ EOF
     chmod 0755 "$appimage_out"
     rm -f "$squash"
     echo "OK  $appimage_out"
-  fi
+  }
   rm -rf "$appdir"
 else
   echo "NOTE: skip AppImage (need mksquashfs: sudo apt-get install -y squashfs-tools)."

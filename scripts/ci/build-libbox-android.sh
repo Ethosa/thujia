@@ -7,12 +7,12 @@ set -euo pipefail
 need go
 need java
 
-go install github.com/sagernet/gomobile/cmd/gomobile@v0.1.12
-go install github.com/sagernet/gomobile/cmd/gobind@v0.1.12
+: "${GOMOBILE_VERSION:?GOMOBILE_VERSION missing in versions.env}"
+go install "github.com/sagernet/gomobile/cmd/gomobile@$GOMOBILE_VERSION"
+go install "github.com/sagernet/gomobile/cmd/gobind@$GOMOBILE_VERSION"
 
-if [[ ! -d "$ROOT/core/sing-box/cmd/internal/build_libbox" ]]; then
-  bash "$ROOT/scripts/ci/fetch-sing-box.sh"
-fi
+# Idempotent: re-clones only when the tag or the patch set changed.
+bash "$ROOT/scripts/ci/fetch-sing-box.sh"
 
 if [[ -z "${ANDROID_HOME:-}${ANDROID_SDK_ROOT:-}" ]]; then
   echo "ANDROID_HOME or ANDROID_SDK_ROOT is required" >&2
@@ -21,11 +21,15 @@ fi
 export ANDROID_HOME="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
 export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
 
-if [[ -n "${ANDROID_NDK_HOME:-}" ]]; then
-  :
-elif [[ -n "${ANDROID_HOME:-}" && -d "$ANDROID_HOME/ndk/${NDK_VERSION:-}" ]]; then
-  export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/${NDK_VERSION}"
+: "${NDK_VERSION:?NDK_VERSION missing in versions.env}"
+if [[ -z "${ANDROID_NDK_HOME:-}" ]]; then
+  if [[ ! -d "$ANDROID_HOME/ndk/$NDK_VERSION" ]]; then
+    echo "NDK $NDK_VERSION not installed under $ANDROID_HOME/ndk (sdkmanager \"ndk;$NDK_VERSION\")" >&2
+    exit 1
+  fi
+  export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION"
 fi
+echo "NDK: $ANDROID_NDK_HOME"
 
 OUT_DIR="$APP_DIR/android/app/libs"
 mkdir -p "$OUT_DIR"

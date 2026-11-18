@@ -10,7 +10,7 @@ class CsqttVpnService : BinaryHevVpnService() {
         const val ACTION_STOP = "com.vpnmastery.vpn_mastery.CSQTT_STOP"
         const val ACTION_UPDATE_NOTIF = "com.vpnmastery.vpn_mastery.CSQTT_UPDATE_NOTIF"
         const val SOCKS_PORT = 10815
-        const val BUNDLED_VERSION = "2.1.9"
+        const val BUNDLED_VERSION = CoreVersions.CSQTT
     }
 
     override val coreId = "csqtt"

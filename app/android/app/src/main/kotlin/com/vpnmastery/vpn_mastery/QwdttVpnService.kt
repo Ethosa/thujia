@@ -10,7 +10,7 @@ class QwdttVpnService : BinaryHevVpnService() {
         const val ACTION_STOP = "com.vpnmastery.vpn_mastery.QWDTT_STOP"
         const val ACTION_UPDATE_NOTIF = "com.vpnmastery.vpn_mastery.QWDTT_UPDATE_NOTIF"
         const val SOCKS_PORT = 10812
-        const val BUNDLED_VERSION = "v1.4.3"
+        const val BUNDLED_VERSION = CoreVersions.QWDTT
     }
 
     override val coreId = "qwdtt"

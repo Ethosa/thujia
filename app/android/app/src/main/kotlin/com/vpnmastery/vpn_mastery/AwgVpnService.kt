@@ -39,7 +39,7 @@ class AwgVpnService : Service() {
         private const val TAG = "AwgVpn"
         private const val NOTIFICATION_ID = VpnNotifications.AWG
         private const val STATUS_ACTION = "com.vpnmastery.vpn_mastery.STATUS"
-        const val BUNDLED_VERSION = "2.3.7"
+        const val BUNDLED_VERSION = CoreVersions.AMNEZIAWG
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())

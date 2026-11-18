@@ -10,7 +10,7 @@ class MieruVpnService : BinaryHevVpnService() {
         const val ACTION_STOP = "com.vpnmastery.vpn_mastery.MIERU_STOP"
         const val ACTION_UPDATE_NOTIF = "com.vpnmastery.vpn_mastery.MIERU_UPDATE_NOTIF"
         const val SOCKS_PORT = 10811
-        const val BUNDLED_VERSION = "v3.36.1"
+        const val BUNDLED_VERSION = CoreVersions.MIERU
     }
 
     override val coreId = "mieru"

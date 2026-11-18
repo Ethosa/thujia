@@ -68,6 +68,7 @@ third_party/csqtt/**/target/
 
 # gomobile Apple output (built in CI / scripts/build-apple.sh)
 app/apple/Libbox.xcframework/
+app/apple/Libbox.xcframework.stamp
 
 # Generated Android core artifacts (rebuilt/fetched by scripts/ci/*.sh,
 # scripts/build-android-sidecars.ps1, scripts/fetch-mihomo.*).
