@@ -235,13 +235,20 @@ object VpnCoreControl {
         return intent
     }
 
-    fun stopAll(context: Context, keepCoreId: String? = null) {
+    /** [byUser]: stop requested outside the app (tile) — services report
+     *  `stopped:user` and Dart will not reconnect. */
+    @Volatile
+    private var stopByUser = false
+
+    fun stopAll(context: Context, keepCoreId: String? = null, byUser: Boolean = false) {
         wrapGen.incrementAndGet()
         val app = context.applicationContext
+        stopByUser = byUser
         if (keepCoreId != "singbox") {
             app.startService(
                 Intent(app, VpnMasteryService::class.java).apply {
                     action = VpnMasteryService.ACTION_STOP
+                    if (byUser) putExtra(VpnNotifications.EXTRA_USER_STOP, true)
                 },
             )
         }
@@ -361,7 +368,10 @@ object VpnCoreControl {
         cls: Class<*>,
         stopAction: String,
     ) {
-        val stopIntent = Intent(context, cls).apply { action = stopAction }
+        val stopIntent = Intent(context, cls).apply {
+            action = stopAction
+            if (stopByUser) putExtra(VpnNotifications.EXTRA_USER_STOP, true)
+        }
         if (isolatedProcessRunning(context, processSuffix)) {
             DiagLog.i("VpnCore", "STOP $processSuffix")
             context.startService(stopIntent)

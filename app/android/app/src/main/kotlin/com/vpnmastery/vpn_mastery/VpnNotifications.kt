@@ -177,11 +177,21 @@ object VpnNotifications {
         )
     }
 
+    /** Set on stops the user asked for outside the app (notification, tile):
+     *  the service reports `stopped:user` so Dart does not auto-reconnect. */
+    const val EXTRA_USER_STOP = "com.vpnmastery.vpn_mastery.USER_STOP"
+
+    fun isUserStop(intent: Intent?): Boolean =
+        intent?.getBooleanExtra(EXTRA_USER_STOP, false) == true
+
     fun stopIntent(context: Context, serviceClass: Class<*>, action: String): PendingIntent {
         return PendingIntent.getService(
             context,
             1,
-            Intent(context, serviceClass).apply { this.action = action },
+            Intent(context, serviceClass).apply {
+                this.action = action
+                putExtra(EXTRA_USER_STOP, true)
+            },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
     }

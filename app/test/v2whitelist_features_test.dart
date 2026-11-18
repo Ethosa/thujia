@@ -44,7 +44,7 @@ void main() {
     await expectLater(
       fetchFirstValidSubscription(urls: ['https://one', 'https://two'],
         fetch: (_) async => const SubscriptionFetchResult(body: 'garbage')),
-      throwsA(isA<StateError>().having((e) => e.message, 'message', contains('https://two'))),
+      throwsA(isA<StateError>().having((e) => e.message, 'message', allOf(contains('two:'), isNot(contains('https://two'))))),
     );
   });
 

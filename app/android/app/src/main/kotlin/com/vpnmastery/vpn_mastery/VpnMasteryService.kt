@@ -149,7 +149,10 @@ open class VpnMasteryService : VpnService(), LibboxPlatformDefaults {
                     startCore(config, coreId)
                 }
             }
-            ACTION_STOP -> stopCore()
+            ACTION_STOP -> {
+                if (VpnNotifications.isUserStop(intent)) emit("stopped:user")
+                stopCore()
+            }
             // Always-on VPN (boot, or toggled in system settings) starts us
             // with SERVICE_INTERFACE and no config: restore the last session.
             VpnService.SERVICE_INTERFACE, null -> {
@@ -586,6 +589,8 @@ open class VpnMasteryService : VpnService(), LibboxPlatformDefaults {
     }
 
     override fun onRevoke() {
+        // Another VPN took over or the user revoked us in settings.
+        emit("stopped:revoked")
         stopCore()
     }
 
@@ -800,16 +805,23 @@ open class VpnMasteryService : VpnService(), LibboxPlatformDefaults {
     override fun startDefaultInterfaceMonitor(listener: InterfaceUpdateListener) {
         val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
         val cb = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) = publishDefault(cm, network, listener)
-            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) =
+            override fun onAvailable(network: Network) {
                 publishDefault(cm, network, listener)
+            }
+
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                publishDefault(cm, network, listener)
+            }
 
             override fun onLost(network: Network) {
-                if (network == defaultNetwork) {
-                    defaultNetwork = null
-                    listener.updateDefaultInterface("", -1, false, false)
-                    runCatching { setUnderlyingNetworks(null) }
-                }
+                if (network != defaultNetwork) return
+                defaultNetwork = null
+                // Hand over to whatever is default now instead of telling
+                // sing-box there is no network at all.
+                val next = cm.activeNetwork?.takeIf { it != network }
+                if (next != null && publishDefault(cm, next, listener)) return
+                listener.updateDefaultInterface("", -1, false, false)
+                runCatching { setUnderlyingNetworks(null) }
             }
         }
         networkCallback = cb
@@ -820,7 +832,10 @@ open class VpnMasteryService : VpnService(), LibboxPlatformDefaults {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             cm.registerBestMatchingNetworkCallback(request, cb, main)
         } else {
-            cm.registerNetworkCallback(request, cb)
+            // Android 8–11: registerNetworkCallback reported every network
+            // (Wi-Fi and mobile both up) and the last event won, so sing-box
+            // flapped between interfaces. Follow the default network only.
+            cm.registerDefaultNetworkCallback(cb, main)
         }
         cm.activeNetwork?.let { publishDefault(cm, it, listener) }
     }
@@ -829,12 +844,12 @@ open class VpnMasteryService : VpnService(), LibboxPlatformDefaults {
         cm: ConnectivityManager,
         network: Network,
         listener: InterfaceUpdateListener,
-    ) {
-        val caps = cm.getNetworkCapabilities(network) ?: return
-        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return
-        val lp = cm.getLinkProperties(network) ?: return
-        val name = lp.interfaceName ?: return
-        val nif = java.net.NetworkInterface.getByName(name) ?: return
+    ): Boolean {
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return false
+        val lp = cm.getLinkProperties(network) ?: return false
+        val name = lp.interfaceName ?: return false
+        val nif = java.net.NetworkInterface.getByName(name) ?: return false
         defaultNetwork = network
         runCatching { setUnderlyingNetworks(arrayOf(network)) }
         defaultIsCellular = caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
@@ -844,6 +859,7 @@ open class VpnMasteryService : VpnService(), LibboxPlatformDefaults {
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
                 !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_CONGESTED)
         listener.updateDefaultInterface(name, nif.index, expensive, constrained)
+        return true
     }
 
     override fun closeDefaultInterfaceMonitor(listener: InterfaceUpdateListener) {

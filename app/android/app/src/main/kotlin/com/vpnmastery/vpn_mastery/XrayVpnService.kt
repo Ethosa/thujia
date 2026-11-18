@@ -122,7 +122,10 @@ class XrayVpnService : VpnService() {
                     startXray(config)
                 }
             }
-            ACTION_STOP -> stopXray()
+            ACTION_STOP -> {
+                if (VpnNotifications.isUserStop(intent)) emit("stopped:user")
+                stopXray()
+            }
             ACTION_UPDATE_NOTIF -> {
                 // Don't promote a cold process into a second/third FGS tray icon.
                 if (!coreRunning) {
@@ -530,6 +533,8 @@ class XrayVpnService : VpnService() {
     }
 
     override fun onRevoke() {
+        // Another VPN took over or the user revoked us in settings.
+        emit("stopped:revoked")
         stopXray()
     }
 }

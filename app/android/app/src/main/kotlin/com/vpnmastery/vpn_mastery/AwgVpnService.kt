@@ -94,7 +94,10 @@ class AwgVpnService : Service() {
                     startAwg(config)
                 }
             }
-            ACTION_STOP -> stopAwg()
+            ACTION_STOP -> {
+                if (VpnNotifications.isUserStop(intent)) emit("stopped:user")
+                stopAwg()
+            }
             ACTION_UPDATE_NOTIF -> {
                 if (backend == null) {
                     DiagLog.i(TAG, "UPDATE_NOTIF ignored (AWG not running)")

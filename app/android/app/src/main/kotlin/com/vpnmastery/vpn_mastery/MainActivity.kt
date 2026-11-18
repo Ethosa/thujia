@@ -44,8 +44,10 @@ class MainActivity : FlutterFragmentActivity() {
     private val pendingChannelName = "com.vpnmastery.vpn_mastery/pending_action"
     private val prepareRequestCode = 0x564E
     private val notifRequestCode = 0x4E4F
-    private var pendingPrepareResult: MethodChannel.Result? = null
-    private var pendingNotifResult: MethodChannel.Result? = null
+    /** Every caller waiting on the VPN consent dialog; one dialog at a time. */
+    private val pendingPrepareResults = mutableListOf<MethodChannel.Result>()
+    private val pendingNotifResults = mutableListOf<MethodChannel.Result>()
+    private var notifRequestInFlight = false
     private val startHandler = Handler(Looper.getMainLooper())
     @Volatile
     private var startToken = 0L
@@ -124,14 +126,25 @@ class MainActivity : FlutterFragmentActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "prepare" -> {
-                        requestNotificationPermissionIfNeeded(null)
+                        if (pendingPrepareResults.isNotEmpty()) {
+                            // Consent dialog already open: answer with its result
+                            // instead of orphaning the earlier caller.
+                            pendingPrepareResults.add(result)
+                            return@setMethodCallHandler
+                        }
                         val intent = VpnService.prepare(this)
-                        if (intent != null) {
-                            pendingPrepareResult = result
-                            @Suppress("DEPRECATION")
-                            startActivityForResult(intent, prepareRequestCode)
-                        } else {
+                        if (intent == null) {
                             result.success(true)
+                            requestNotificationPermissionIfNeeded(null)
+                        } else {
+                            pendingPrepareResults.add(result)
+                            try {
+                                @Suppress("DEPRECATION")
+                                startActivityForResult(intent, prepareRequestCode)
+                            } catch (t: Throwable) {
+                                DiagLog.e("MainActivity", "VPN consent dialog: ${t.message}")
+                                finishPrepare(false)
+                            }
                         }
                     }
                     "requestNotificationPermission" -> {
@@ -550,17 +563,20 @@ class MainActivity : FlutterFragmentActivity() {
             result?.success(false)
             return
         }
-        if (result != null) {
-            pendingNotifResult = result
-        }
+        if (result != null) pendingNotifResults.add(result)
+        if (notifRequestInFlight) return
+        notifRequestInFlight = true
         ActivityCompat.requestPermissions(
             this,
             arrayOf(Manifest.permission.POST_NOTIFICATIONS),
             notifRequestCode,
         )
-        if (result == null) {
-            // Fire-and-forget from prepare — don't block VPN consent.
-        }
+    }
+
+    private fun finishPrepare(granted: Boolean) {
+        val waiting = pendingPrepareResults.toList()
+        pendingPrepareResults.clear()
+        waiting.forEach { runCatching { it.success(granted) } }
     }
 
     private fun aboutInfo(): Map<String, Any?> {
@@ -683,6 +699,11 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     override fun onDestroy() {
+        // Never leave a Dart future hanging on a dialog that will not answer.
+        finishPrepare(false)
+        notifRequestInFlight = false
+        pendingNotifResults.toList().forEach { runCatching { it.success(false) } }
+        pendingNotifResults.clear()
         unregisterNetworkWatch()
         runCatching { unregisterReceiver(statusReceiver) }
         super.onDestroy()
@@ -867,8 +888,10 @@ class MainActivity : FlutterFragmentActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == prepareRequestCode) {
-            pendingPrepareResult?.success(resultCode == Activity.RESULT_OK)
-            pendingPrepareResult = null
+            finishPrepare(resultCode == Activity.RESULT_OK)
+            // Ask for notifications only after the VPN dialog: two system
+            // dialogs at once hid one of them on Android 13+.
+            requestNotificationPermissionIfNeeded(null)
         }
     }
 
@@ -881,8 +904,10 @@ class MainActivity : FlutterFragmentActivity() {
         if (requestCode == notifRequestCode) {
             val ok = grantResults.isNotEmpty() &&
                 grantResults[0] == PackageManager.PERMISSION_GRANTED
-            pendingNotifResult?.success(ok)
-            pendingNotifResult = null
+            notifRequestInFlight = false
+            val waiting = pendingNotifResults.toList()
+            pendingNotifResults.clear()
+            waiting.forEach { runCatching { it.success(ok) } }
         }
     }
 }

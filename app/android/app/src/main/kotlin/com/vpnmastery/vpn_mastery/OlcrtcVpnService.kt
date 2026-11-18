@@ -123,7 +123,10 @@ class OlcrtcVpnService : VpnService() {
                     startOlcrtc(config)
                 }
             }
-            ACTION_STOP -> stopOlcrtc()
+            ACTION_STOP -> {
+                if (VpnNotifications.isUserStop(intent)) emit("stopped:user")
+                stopOlcrtc()
+            }
             ACTION_UPDATE_NOTIF -> {
                 if (!coreRunning) {
                     DiagLog.i(TAG, "UPDATE_NOTIF ignored (core not running)")
@@ -167,7 +170,7 @@ class OlcrtcVpnService : VpnService() {
 
                 protectOk.set(0)
                 protectFail.set(0)
-                bindToUpstream("start")
+                upstream.start()
                 if (olcDebug) LogcatTap.start("olcrtc-go")
 
                 val rt = ensureRuntime()
@@ -206,7 +209,9 @@ class OlcrtcVpnService : VpnService() {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     builder.setMetered(false)
                 }
-                activeNetwork()?.let { builder.setUnderlyingNetworks(arrayOf(it)) }
+                // No fixed underlying network: Android then tracks the default
+                // network itself, so Wi-Fi <-> mobile switches keep the VPN
+                // marked as having internet.
 
                 val pfd = establishOnMain(builder)
                     ?: throw IllegalStateException("VpnService.establish() returned null")
@@ -611,22 +616,11 @@ class OlcrtcVpnService : VpnService() {
         return id
     }
 
-    private fun activeNetwork() =
-        getSystemService(ConnectivityManager::class.java)?.let { PhysicalNetwork.best(it) }
+    private val upstream by lazy { UpstreamFollower(this, TAG) }
 
-    private fun bindToUpstream(reason: String) {
-        val cm = getSystemService(ConnectivityManager::class.java) ?: return
-        val net = cm.activeNetwork
-        if (net == null) {
-            DiagLog.w(TAG, "no upstream network ($reason)")
-            return
-        }
-        runCatching { cm.bindProcessToNetwork(net) }
-            .onSuccess { DiagLog.i(TAG, "bound process to upstream ($reason)") }
-            .onFailure { DiagLog.w(TAG, "bindProcessToNetwork: ${it.message}") }
-    }
 
     private fun unbindUpstream() {
+        upstream.stop()
         val cm = getSystemService(ConnectivityManager::class.java) ?: return
         runCatching { cm.bindProcessToNetwork(null) }
     }
@@ -699,6 +693,8 @@ class OlcrtcVpnService : VpnService() {
     }
 
     override fun onRevoke() {
+        // Another VPN took over or the user revoked us in settings.
+        emit("stopped:revoked")
         stopOlcrtc()
     }
 }

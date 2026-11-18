@@ -89,7 +89,10 @@ abstract class BinaryHevVpnService : VpnService() {
                     startSidecarVpn(config)
                 }
             }
-            stopAction -> stopSidecarVpn()
+            stopAction -> {
+                if (VpnNotifications.isUserStop(intent)) emit("stopped:user")
+                stopSidecarVpn()
+            }
             updateNotifAction -> {
                 if (!coreRunning) {
                     DiagLog.i(tag, "UPDATE_NOTIF ignored (core not running)")
@@ -127,7 +130,7 @@ abstract class BinaryHevVpnService : VpnService() {
             try {
                 closeCore()
                 if (gen != sessionGen) return@execute
-                bindToUpstream("start")
+                upstream.start()
                 val proc = launchBinary(config, filesDir)
                 sidecar = proc
                 pipeSidecarLogs(proc, gen)
@@ -162,7 +165,9 @@ abstract class BinaryHevVpnService : VpnService() {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     builder.setMetered(false)
                 }
-                activeNetwork()?.let { builder.setUnderlyingNetworks(arrayOf(it)) }
+                // No fixed underlying network: Android then tracks the default
+                // network itself, so Wi-Fi <-> mobile switches keep the VPN
+                // marked as having internet.
 
                 val pfd = establishOnMain(builder)
                     ?: throw IllegalStateException("VpnService.establish() returned null")
@@ -408,22 +413,11 @@ abstract class BinaryHevVpnService : VpnService() {
         runCatching { Thread.sleep(150) }
     }
 
-    private fun activeNetwork() =
-        getSystemService(ConnectivityManager::class.java)?.let { PhysicalNetwork.best(it) }
+    private val upstream by lazy { UpstreamFollower(this, tag) }
 
-    private fun bindToUpstream(reason: String) {
-        val cm = getSystemService(ConnectivityManager::class.java) ?: return
-        val net = cm.activeNetwork
-        if (net == null) {
-            DiagLog.w(tag, "no upstream network ($reason)")
-            return
-        }
-        runCatching { cm.bindProcessToNetwork(net) }
-            .onSuccess { DiagLog.i(tag, "bound process to upstream ($reason)") }
-            .onFailure { DiagLog.w(tag, "bindProcessToNetwork: ${it.message}") }
-    }
 
     private fun unbindUpstream() {
+        upstream.stop()
         val cm = getSystemService(ConnectivityManager::class.java) ?: return
         runCatching { cm.bindProcessToNetwork(null) }
     }
@@ -496,6 +490,8 @@ abstract class BinaryHevVpnService : VpnService() {
     }
 
     override fun onRevoke() {
+        // Another VPN took over or the user revoked us in settings.
+        emit("stopped:revoked")
         stopSidecarVpn()
     }
 }

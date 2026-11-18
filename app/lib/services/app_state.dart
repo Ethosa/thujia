@@ -1296,6 +1296,18 @@ class AppState extends ChangeNotifier {
   }
 
   void _onStatus(String status) {
+    if (status.startsWith('stopped:')) {
+      // Stop from the notification/tile, or another VPN revoked ours: the
+      // session is over. Without this the following `disconnected` looked
+      // like a crash and the tunnel was brought straight back up.
+      if (_wantTunnel || vpnStatus != VpnUiStatus.disconnected) {
+        unawaited(
+          _bridge.appendDiagLog(tag: 'connect', message: 'native $status'),
+        );
+        unawaited(disconnect());
+      }
+      return;
+    }
     if (status == 'disconnected' &&
         (_suppressDisconnectStatus || _autoCoreFallbackBusy)) {
       // Stale STOP after a server switch — keep UI on "connecting".
@@ -3138,7 +3150,7 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     try {
       final loaded = await fetchFirstValidSubscription(
-        urls: [trimmed], fetch: _fetcher.fetch,
+        urls: [trimmed], fetch: _fetchSubscription,
       );
       final fetched = loaded.result;
       final parsed = loaded.profiles;
@@ -3163,7 +3175,7 @@ class AppState extends ChangeNotifier {
           id: _uuid.v4(),
           name: (name != null && name.trim().isNotEmpty)
               ? name.trim()
-              : _host(trimmed),
+              : (fetched.title ?? _host(trimmed)),
           url: trimmed,
           profiles: parsed,
           updatedAt: DateTime.now(),
@@ -3183,6 +3195,20 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// Direct first; while connected, falls back to the tunnel's local SOCKS
+  /// (on Android this app is excluded from its own VPN, so a blocked
+  /// subscription domain stayed unreachable even with the tunnel up).
+  Future<SubscriptionFetchResult> _fetchSubscription(String url) {
+    final core = activeCore;
+    final profile = selectedProfile;
+    final port = vpnStatus == VpnUiStatus.connected &&
+            core != null &&
+            profile != null
+        ? liveSocksPort(core, profile)
+        : null;
+    return _fetcher.fetch(url, tunnelSocksPort: port);
+  }
+
   Future<void> refreshSubscription(String id) async {
     final sub = subscriptions.where((s) => s.id == id).firstOrNull;
     if (sub == null) return;
@@ -3191,7 +3217,7 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     try {
       final loaded = await fetchFirstValidSubscription(
-        urls: [sub.url, ...sub.mirrors], fetch: _fetcher.fetch,
+        urls: [sub.url, ...sub.mirrors], fetch: _fetchSubscription,
       );
       final fetched = loaded.result;
       final parsed = loaded.profiles;

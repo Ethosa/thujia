@@ -1,7 +1,44 @@
 package com.vpnmastery.vpn_mastery
 
+import android.content.Context
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.VpnService
+
+/**
+ * Keeps this process bound to the current default (physical) network.
+ * Binding once at start left in-process cores (olcRTC) talking to a dead
+ * Wi-Fi after a switch to mobile data, until the user reconnected.
+ */
+class UpstreamFollower(private val context: Context, private val tag: String) {
+    private var callback: ConnectivityManager.NetworkCallback? = null
+
+    @Synchronized
+    fun start() {
+        stop()
+        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                val ok = runCatching { cm.bindProcessToNetwork(network) }.getOrDefault(false)
+                DiagLog.i(tag, "upstream -> $network bound=$ok")
+            }
+        }
+        // This app is excluded from its own VPN, so the default network seen
+        // here is the physical one.
+        runCatching { cm.registerDefaultNetworkCallback(cb) }
+            .onSuccess { callback = cb }
+            .onFailure { DiagLog.w(tag, "upstream follow failed: ${it.message}") }
+    }
+
+    @Synchronized
+    fun stop() {
+        val cb = callback ?: return
+        callback = null
+        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return
+        runCatching { cm.unregisterNetworkCallback(cb) }
+    }
+}
 
 /** Shared TUN builder rules for the hev-based services. */
 object TunBuilderSupport {

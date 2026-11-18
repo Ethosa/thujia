@@ -37,7 +37,7 @@ class VpnToggleTile : TileService() {
         val status = VpnStatusStore.read(this)
         val live = status.startsWith("connected") || status.startsWith("connecting")
         if (live) {
-            VpnCoreControl.stopAll(this)
+            VpnCoreControl.stopAll(this, byUser = true)
             refresh()
             return
         }

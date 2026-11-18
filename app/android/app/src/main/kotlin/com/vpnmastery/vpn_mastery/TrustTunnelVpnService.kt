@@ -93,7 +93,10 @@ class TrustTunnelVpnService : Service(), AppNotifier {
                     startTunnel(config)
                 }
             }
-            ACTION_STOP -> stopTunnel()
+            ACTION_STOP -> {
+                if (VpnNotifications.isUserStop(intent)) emit("stopped:user")
+                stopTunnel()
+            }
             ACTION_UPDATE_NOTIF -> {
                 if (!running) {
                     stopSelf()
