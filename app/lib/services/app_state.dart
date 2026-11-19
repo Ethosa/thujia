@@ -303,6 +303,7 @@ class AppState extends ChangeNotifier {
   Timer? _reconnectTimer;
   Timer? _reconnectStableTimer;
   Timer? _tunnelHealthTimer;
+  Timer? _netCheckTimer;
   Timer? _netWatchTimer;
   String? _netFingerprint;
   var _healthFails = 0;
@@ -1743,10 +1744,49 @@ class AppState extends ChangeNotifier {
       _bridge.appendDiagLog(
         tag: 'reconnect',
         message:
-            'network-changed status=$vpnStatus elapsed=${elapsed.inSeconds}s',
+            'network-changed status=$vpnStatus elapsed=${elapsed.inSeconds}s '
+            '— checking tunnel',
       ),
     );
-    _scheduleUnexpectedReconnect(reason: 'network changed');
+    _scheduleNetworkCheck();
+  }
+
+  /// The cores follow the new default network on their own. A full
+  /// stop/start is the last resort: it usually runs from the background
+  /// (the user is on a call), where Android 12+ may refuse to start the
+  /// foreground service again and the phone is left with no tunnel.
+  void _scheduleNetworkCheck() {
+    _netCheckTimer?.cancel();
+    _netCheckTimer = Timer(const Duration(seconds: 4), () async {
+      _netCheckTimer = null;
+      final gen = _tunnelGen;
+      for (var i = 0; i < 3; i++) {
+        if (!_wantTunnel ||
+            gen != _tunnelGen ||
+            vpnStatus != VpnUiStatus.connected) {
+          return;
+        }
+        final ok = await _probeLiveTunnel();
+        if (ok == true) {
+          unawaited(
+            _bridge.appendDiagLog(
+              tag: 'reconnect',
+              message: 'network-changed: tunnel alive, no restart',
+            ),
+          );
+          _healthFails = 0;
+          return;
+        }
+        if (ok == null) break;
+        await Future<void>.delayed(const Duration(seconds: 5));
+      }
+      if (!_wantTunnel ||
+          gen != _tunnelGen ||
+          vpnStatus != VpnUiStatus.connected) {
+        return;
+      }
+      _scheduleUnexpectedReconnect(reason: 'network changed');
+    });
   }
 
   Future<bool> _waitForNetworkReady({
@@ -1799,6 +1839,13 @@ class AppState extends ChangeNotifier {
     });
   }
 
+  /// Reasons where the native tunnel is still up and may heal by itself.
+  static const _softReasons = {
+    'health check',
+    'network changed',
+    'network not ready',
+  };
+
   Future<void> _runUnexpectedReconnect(String reason) async {
     if (!_wantTunnel) return;
     if (_smartRetrying || _autoCoreFallbackBusy) return;
@@ -1825,6 +1872,24 @@ class AppState extends ChangeNotifier {
       notifyListeners();
       _scheduleUnexpectedReconnect(reason: 'network not ready');
       return;
+    }
+    // Data came back after a call or a dead zone: the core usually recovers
+    // on its own. Restart only if the tunnel is still dead.
+    if (_softReasons.contains(reason) && activeCore != null) {
+      final alive = await _probeLiveTunnel();
+      if (!_wantTunnel || gen != _tunnelGen) return;
+      if (alive == true) {
+        await _bridge.appendDiagLog(
+          tag: 'reconnect',
+          message: '$reason: tunnel alive again, restart skipped',
+        );
+        _reconnectAttempts = 0;
+        lastError = null;
+        vpnStatus = VpnUiStatus.connected;
+        _startTunnelHealth();
+        notifyListeners();
+        return;
+      }
     }
     await _pausePingForRoute();
     var handoff = false;
@@ -1895,6 +1960,40 @@ class AppState extends ChangeNotifier {
     final core = activeCore;
     if (profile == null || core == null) return;
     _healthProbeBusy = true;
+    bool? ok;
+    try {
+      ok = await _probeLiveTunnel();
+    } finally {
+      _healthProbeBusy = false;
+    }
+    if (ok == null) return;
+    if (!_wantTunnel || vpnStatus != VpnUiStatus.connected) return;
+    if (ok) {
+      _healthFails = 0;
+      return;
+    }
+    _healthFails++;
+    unawaited(
+      _bridge.appendDiagLog(
+        tag: 'health',
+        level: 'W',
+        message: 'live probe fail $_healthFails/$_healthFailLimit',
+      ),
+    );
+    if (_healthFails < _healthFailLimit) return;
+    _healthFails = 0;
+    _stopTunnelHealth();
+    vpnStatus = VpnUiStatus.connecting;
+    notifyListeners();
+    _scheduleUnexpectedReconnect(reason: 'health check');
+  }
+
+  /// One request through the live tunnel: true/false, or null when this
+  /// core has no local port to probe.
+  Future<bool?> _probeLiveTunnel() async {
+    final profile = selectedProfile;
+    final core = activeCore;
+    if (profile == null || core == null) return null;
     var ok = false;
     try {
       if (isTunOnlyLiveCore(core)) {
@@ -1920,7 +2019,7 @@ class AppState extends ChangeNotifier {
           ok = result.ok && !result.isSoftPass;
         } else {
           final http = liveHttpPort(core, profile);
-          if (http == null) return;
+          if (http == null) return null;
           final result = await probeThroughLocalHttp(
             url: kSmartVerifyUrl,
             listenPort: http,
@@ -1933,28 +2032,8 @@ class AppState extends ChangeNotifier {
       }
     } catch (_) {
       ok = false;
-    } finally {
-      _healthProbeBusy = false;
     }
-    if (!_wantTunnel || vpnStatus != VpnUiStatus.connected) return;
-    if (ok) {
-      _healthFails = 0;
-      return;
-    }
-    _healthFails++;
-    unawaited(
-      _bridge.appendDiagLog(
-        tag: 'health',
-        level: 'W',
-        message: 'live probe fail $_healthFails/$_healthFailLimit',
-      ),
-    );
-    if (_healthFails < _healthFailLimit) return;
-    _healthFails = 0;
-    _stopTunnelHealth();
-    vpnStatus = VpnUiStatus.connecting;
-    notifyListeners();
-    _scheduleUnexpectedReconnect(reason: 'health check');
+    return ok;
   }
 
   void _syncDesktopNetWatch() {
@@ -3484,6 +3563,7 @@ class AppState extends ChangeNotifier {
     final gen = ++_selectGen;
     // A pending auto-reconnect would race this switch with a second connect.
     _reconnectTimer?.cancel();
+    _netCheckTimer?.cancel();
     _reconnectTimer = null;
     lastError = null;
     _suppressDisconnectStatus = true;
@@ -4711,6 +4791,7 @@ class AppState extends ChangeNotifier {
     _syncDesktopNetWatch();
     if (!keepConnectingUi) {
       _reconnectTimer?.cancel();
+    _netCheckTimer?.cancel();
       _reconnectTimer = null;
       _reconnectAttempts = 0;
       vpnStatus = VpnUiStatus.connecting;
@@ -5280,6 +5361,7 @@ class AppState extends ChangeNotifier {
     _wantTunnel = true;
     vpnStatus = VpnUiStatus.connecting;
     _reconnectTimer?.cancel();
+    _netCheckTimer?.cancel();
     _reconnectTimer = Timer(delay, () {
       _reconnectTimer = null;
       if (_wantTunnel && smartConnect) unawaited(_runSmartConnect());
@@ -5725,6 +5807,7 @@ class AppState extends ChangeNotifier {
     _wantTunnel = false;
     _userStopAt = DateTime.now();
     _reconnectTimer?.cancel();
+    _netCheckTimer?.cancel();
     _reconnectTimer = null;
     _reconnectAttempts = 0;
     _reconnectStableTimer?.cancel();
@@ -5799,6 +5882,7 @@ class AppState extends ChangeNotifier {
     _subRefreshTimer?.cancel();
     _trafficTimer?.cancel();
     _reconnectTimer?.cancel();
+    _netCheckTimer?.cancel();
     _reconnectStableTimer?.cancel();
     _tunnelHealthTimer?.cancel();
     _netWatchTimer?.cancel();

@@ -23,6 +23,15 @@ class UpstreamFollower(private val context: Context, private val tag: String) {
                 val ok = runCatching { cm.bindProcessToNetwork(network) }.getOrDefault(false)
                 DiagLog.i(tag, "upstream -> $network bound=$ok")
             }
+
+            override fun onLost(network: Network) {
+                // Never stay pinned to a network that is gone (data drops
+                // during a call): unbound sockets follow whatever comes next.
+                if (cm.boundNetworkForProcess == network) {
+                    runCatching { cm.bindProcessToNetwork(null) }
+                    DiagLog.i(tag, "upstream lost $network, unbound")
+                }
+            }
         }
         // This app is excluded from its own VPN, so the default network seen
         // here is the physical one.

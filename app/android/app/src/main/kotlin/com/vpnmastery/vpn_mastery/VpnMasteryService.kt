@@ -313,19 +313,16 @@ open class VpnMasteryService : VpnService(), LibboxPlatformDefaults {
         return PhysicalNetwork.best(cm)
     }
 
-    private fun bindUpstream(reason: String) {
-        val cm = getSystemService(ConnectivityManager::class.java) ?: return
-        val net = upstreamNetwork(cm)
-        if (net == null) {
-            DiagLog.w(TAG, "no upstream network ($reason)")
-            return
-        }
-        runCatching { cm.bindProcessToNetwork(net) }
-            .onSuccess { DiagLog.i(TAG, "bound process to upstream ($reason) net=$net") }
-            .onFailure { DiagLog.w(TAG, "bindProcessToNetwork: ${it.message}") }
-    }
+    /**
+     * Follows the default network. A one-shot bind at start left libbox
+     * talking to a dead network once mobile data was re-created (phone call
+     * on 2G/3G, dual-SIM data switch, Wi-Fi -> LTE): no internet until the
+     * user reconnected by hand.
+     */
+    private val upstream by lazy { UpstreamFollower(this, TAG) }
 
     private fun unbindUpstream() {
+        upstream.stop()
         val cm = getSystemService(ConnectivityManager::class.java) ?: return
         runCatching { cm.bindProcessToNetwork(null) }
     }
@@ -443,7 +440,7 @@ open class VpnMasteryService : VpnService(), LibboxPlatformDefaults {
         config: String,
         override: OverrideOptions,
     ) {
-        bindUpstream("hev-start")
+        upstream.start()
         val socksConfig = stripThujiaMeta(config)
         DiagLog.i(
             TAG,
