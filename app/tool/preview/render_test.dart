@@ -21,7 +21,7 @@ import 'package:vpn_mastery/theme/app_theme.dart';
 import 'main.dart' show seedState;
 
 void main() {
-  testWidgets('render design sheet', (tester) async {
+  Future<void> render(WidgetTester tester, {required bool dark}) async {
     tester.view.physicalSize = const Size(1720, 960);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -34,7 +34,9 @@ void main() {
       (call) async => null,
     );
     final state = seedState();
-    final theme = AppTheme.dark(AppPalette.indigo, dense: true);
+    final theme = dark
+        ? AppTheme.dark(AppPalette.indigo, dense: true)
+        : AppTheme.light(AppPalette.indigo, dense: true);
     final key = GlobalKey();
 
     Widget screen(Widget child) => SizedBox(
@@ -60,7 +62,7 @@ void main() {
             debugShowCheckedModeBanner: false,
             theme: theme,
             home: ColoredBox(
-              color: const Color(0xFF05060A),
+              color: dark ? const Color(0xFF05060A) : const Color(0xFFEFEFF1),
               child: Padding(
                 padding: const EdgeInsets.all(16),
                 child: Row(
@@ -89,9 +91,12 @@ void main() {
       final image = await boundary.toImage(pixelRatio: 1.5);
       final data = await image.toByteData(format: ui.ImageByteFormat.png);
       final dir = Directory('tool/preview/out')..createSync(recursive: true);
-      File('${dir.path}/sheet.png').writeAsBytesSync(
-        data!.buffer.asUint8List(),
-      );
+      File('${dir.path}/sheet-${dark ? 'dark' : 'light'}.png')
+          .writeAsBytesSync(data!.buffer.asUint8List());
     });
-  });
+  }
+
+  testWidgets('dark sheet', (tester) => render(tester, dark: true));
+
+  testWidgets('light sheet', (tester) => render(tester, dark: false));
 }
