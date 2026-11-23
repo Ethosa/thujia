@@ -4,12 +4,17 @@
 //   flutter build windows --debug -t tool/preview/main.dart
 //   build/windows/x64/runner/Debug/thujia.exe
 //
-// It forces the Android target platform so the mobile layouts are used.
+// Environment:
+//   PREVIEW_SCREEN  home | dashboard | settings | subscriptions
+//   PREVIEW_THEME   dark | light
+//   PREVIEW_SHELL   mobile (default, forces Android) | desktop (real shell)
+
 import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:vpn_mastery/features/dashboard/dashboard_page.dart';
+import 'package:vpn_mastery/features/desktop/desktop_shell.dart';
 import 'package:vpn_mastery/features/home/home_page.dart';
 import 'package:vpn_mastery/features/settings/settings_page.dart';
 import 'package:vpn_mastery/features/subscriptions/subscriptions_page.dart';
@@ -25,11 +30,21 @@ import 'package:vpn_mastery/theme/app_palette.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  // Phone layout on the desktop preview.
-  debugDefaultTargetPlatformOverride = TargetPlatform.android;
+  final shell = Platform.environment['PREVIEW_SHELL'] ?? 'mobile';
+  if (shell != 'desktop') {
+    // Phone layout on the desktop preview.
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+  }
   final screen = Platform.environment['PREVIEW_SCREEN'] ?? 'home';
   final dark = (Platform.environment['PREVIEW_THEME'] ?? 'dark') != 'light';
-  runApp(PreviewApp(state: seedState(), screen: screen, dark: dark));
+  runApp(
+    PreviewApp(
+      state: seedState(),
+      screen: screen,
+      dark: dark,
+      desktop: shell == 'desktop',
+    ),
+  );
 }
 
 Profile _profile(
@@ -146,17 +161,31 @@ class PreviewApp extends StatelessWidget {
     required this.state,
     this.screen = 'home',
     this.dark = true,
+    this.desktop = false,
   });
 
   final AppState state;
   final String screen;
   final bool dark;
+  final bool desktop;
 
   @override
   Widget build(BuildContext context) {
     final theme = dark
         ? AppTheme.dark(AppPalette.indigo, dense: true)
         : AppTheme.light(AppPalette.indigo, dense: true);
+    if (desktop) {
+      return AppStateScope(
+        notifier: state,
+        child: MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: theme,
+          darkTheme: theme,
+          themeMode: ThemeMode.dark,
+          home: const DesktopShell(),
+        ),
+      );
+    }
     final widget = switch (screen) {
       'dashboard' => const DashboardPage(),
       'settings' => const SettingsPage(),

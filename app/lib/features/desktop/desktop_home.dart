@@ -8,6 +8,7 @@ import 'package:vpn_mastery/services/app_state.dart';
 import 'package:vpn_mastery/services/ping_service.dart';
 import 'package:vpn_mastery/services/protocol_filter.dart';
 import 'package:vpn_mastery/services/speed_probe.dart';
+import 'package:vpn_mastery/theme/app_theme.dart';
 import 'package:vpn_mastery/theme/status_colors.dart';
 import 'package:vpn_mastery/utils/display_labels.dart';
 import 'package:vpn_mastery/widgets/country_flag_icon.dart';
@@ -533,16 +534,22 @@ class _MenuChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final fg = active ? scheme.primary : scheme.onSurface;
+    final dense = MediaQuery.textScalerOf(context).scale(1.0) < 1.4;
     return SizedBox(
-      height: 32,
+      height: dense ? 28 : 34,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10),
+        padding: EdgeInsets.symmetric(horizontal: dense ? 8 : 10),
         alignment: Alignment.center,
         decoration: BoxDecoration(
           color: active
               ? scheme.primary.withValues(alpha: 0.14)
               : scheme.surfaceContainerHighest.withValues(alpha: 0.7),
-          borderRadius: BorderRadius.circular(9),
+          borderRadius: BorderRadius.circular(AppTheme.buttonRadius),
+          border: Border.all(
+            color: active
+                ? scheme.primary.withValues(alpha: 0.45)
+                : scheme.outlineVariant,
+          ),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -721,7 +728,7 @@ class _ServerTableState extends State<_ServerTable> {
                   controller: _scroll,
                   padding: EdgeInsets.zero,
                   itemCount: rows.length,
-                  itemExtent: 56 * desktopUiScaleOf(context),
+                  itemExtent: 34 * desktopUiScaleOf(context),
                   itemBuilder: (_, i) {
                     final p = rows[i];
                     return _DataRow(
@@ -799,10 +806,11 @@ class _HeaderRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = theme.colorScheme;
     final rule = _tableRule(scheme);
-    final style = theme.textTheme.labelSmall?.copyWith(
-      fontWeight: FontWeight.w700,
-      letterSpacing: 0.3,
+    final style = AppType.mono(
+      size: 9.5,
+      weight: FontWeight.w700,
       color: scheme.onSurfaceVariant,
+      letterSpacing: 0.9,
     );
     final children = <Widget>[];
     for (var i = 0; i < ids.length; i++) {
@@ -812,7 +820,7 @@ class _HeaderRow extends StatelessWidget {
           width: widths[ids[i]],
           last: last,
           alignment: _align(ids[i]),
-          child: Text(_label(ids[i]), style: style),
+          child: Text(_label(ids[i]).toUpperCase(), style: style),
         ),
       );
       if (!last) {
@@ -833,7 +841,7 @@ class _HeaderRow extends StatelessWidget {
         border: Border(bottom: BorderSide(color: rule)),
       ),
       child: SizedBox(
-        height: 38,
+        height: 28,
         width: double.infinity,
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -993,7 +1001,6 @@ class _DataRow extends StatelessWidget {
     final title = DisplayLabels.node(profile, unnamed: t.unnamedServer);
     final blurTitle =
         hide && DisplayLabels.isAddressLabel(title, server: profile.server);
-    final proto = _protoColor(profile.protocol, scheme);
     final muted = scheme.onSurfaceVariant;
     final rule = _tableRule(scheme);
     final bg = selected
@@ -1033,7 +1040,6 @@ class _DataRow extends StatelessWidget {
                       ids[i],
                       theme: theme,
                       scheme: scheme,
-                      proto: proto,
                       muted: muted,
                       hide: hide,
                       blurTitle: blurTitle,
@@ -1058,7 +1064,6 @@ class _DataRow extends StatelessWidget {
     String id, {
     required ThemeData theme,
     required ColorScheme scheme,
-    required Color proto,
     required Color muted,
     required bool hide,
     required bool blurTitle,
@@ -1073,10 +1078,7 @@ class _DataRow extends StatelessWidget {
         return Text(
           '$index',
           maxLines: 1,
-          style: theme.textTheme.labelMedium?.copyWith(
-            color: muted,
-            fontFeatures: const [FontFeature.tabularFigures()],
-          ),
+          style: AppType.mono(size: 10, color: muted),
         );
       case 'name':
         return Row(
@@ -1091,8 +1093,8 @@ class _DataRow extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w500,
                     color: blocked ? scheme.statusMuted : null,
                   ),
                 ),
@@ -1101,13 +1103,35 @@ class _DataRow extends StatelessWidget {
           ],
         );
       case 'type':
-        return _TypeBadges(
-          protocol: profile.protocol.label,
-          protocolColor: blocked ? scheme.statusMuted : proto,
-          transport: DisplayLabels.tableTransport(profile),
-          tls: DisplayLabels.tableTls(profile),
-          muted: muted,
-          blocked: blocked,
+        // One mono line: two stacked pills doubled the row height and turned
+        // the table into a colour chart.
+        final transport = DisplayLabels.tableTransport(profile);
+        final tls = DisplayLabels.tableTls(profile);
+        final tail = [transport, ?tls].join('·');
+        return Row(
+          children: [
+            Text(
+              profile.protocol.label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppType.mono(
+                size: 10.5,
+                weight: FontWeight.w600,
+                color: blocked ? scheme.statusMuted : scheme.onSurface,
+              ),
+            ),
+            if (tail.isNotEmpty) ...[
+              const SizedBox(width: 5),
+              Flexible(
+                child: Text(
+                  tail,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppType.mono(size: 10, color: muted),
+                ),
+              ),
+            ],
+          ],
         );
       case 'address':
         return SensitiveBlur(
@@ -1116,8 +1140,9 @@ class _DataRow extends StatelessWidget {
             profile.server,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: muted.withValues(alpha: 0.8),
+            style: AppType.mono(
+              size: 11,
+              color: muted.withValues(alpha: 0.9),
             ),
           ),
         );
@@ -1128,10 +1153,7 @@ class _DataRow extends StatelessWidget {
             '${profile.serverPort}',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: muted,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
+            style: AppType.mono(size: 11, color: muted),
           ),
         );
       case 'ping':
@@ -1142,9 +1164,10 @@ class _DataRow extends StatelessWidget {
           pingText,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: theme.textTheme.bodySmall?.copyWith(
+          style: AppType.mono(
+            size: 11,
+            weight: FontWeight.w600,
             color: scheme.pingColor(ping),
-            fontWeight: FontWeight.w600,
           ),
         );
       case 'speed':
@@ -1152,97 +1175,14 @@ class _DataRow extends StatelessWidget {
           speedText ?? '—',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: theme.textTheme.bodySmall?.copyWith(
+          style: AppType.mono(
+            size: 11,
             color: speed != null ? scheme.statusConnected : scheme.statusMuted,
           ),
         );
       default:
         return const SizedBox.shrink();
     }
-  }
-}
-
-class _TypeBadges extends StatelessWidget {
-  const _TypeBadges({
-    required this.protocol,
-    required this.protocolColor,
-    required this.transport,
-    required this.tls,
-    required this.muted,
-    required this.blocked,
-  });
-
-  final String protocol;
-  final Color protocolColor;
-  final String transport;
-  final String? tls;
-  final Color muted;
-  final bool blocked;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final tlsColor = tls == 'reality'
-        ? const Color(0xFFA78BFA)
-        : scheme.primary;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisAlignment: MainAxisAlignment.center,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        _TableBadge(label: protocol, foreground: protocolColor),
-        const SizedBox(height: 3),
-        Row(
-          children: [
-            Flexible(
-              child: _TableBadge(
-                label: transport,
-                foreground: blocked ? scheme.statusMuted : muted,
-              ),
-            ),
-            if (tls != null) ...[
-              const SizedBox(width: 4),
-              Flexible(
-                child: _TableBadge(
-                  label: tls!,
-                  foreground: blocked ? scheme.statusMuted : tlsColor,
-                ),
-              ),
-            ],
-          ],
-        ),
-      ],
-    );
-  }
-}
-
-class _TableBadge extends StatelessWidget {
-  const _TableBadge({required this.label, required this.foreground});
-
-  final String label;
-  final Color foreground;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-      decoration: BoxDecoration(
-        color: foreground.withValues(alpha: 0.16),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Text(
-        label,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(
-          color: foreground,
-          fontSize: 10.5,
-          fontWeight: FontWeight.w700,
-          height: 1.1,
-          letterSpacing: 0.15,
-        ),
-      ),
-    );
   }
 }
 
@@ -1256,21 +1196,3 @@ Color _tableFrame(ColorScheme scheme) {
   return scheme.onSurface.withValues(alpha: dark ? 0.12 : 0.10);
 }
 
-Color _protoColor(ProxyProtocol protocol, ColorScheme scheme) {
-  return switch (protocol) {
-    ProxyProtocol.vless => const Color(0xFF4ADE80),
-    ProxyProtocol.vmess => const Color(0xFF60A5FA),
-    ProxyProtocol.trojan => const Color(0xFFF472B6),
-    ProxyProtocol.shadowsocks => const Color(0xFFA78BFA),
-    ProxyProtocol.socks5 => const Color(0xFF67E8F9),
-    ProxyProtocol.httpProxy => const Color(0xFFFDA4AF),
-    ProxyProtocol.wireguard => const Color(0xFF22D3EE),
-    ProxyProtocol.hysteria2 => const Color(0xFFFBBF24),
-    ProxyProtocol.naive => const Color(0xFFFB923C),
-    ProxyProtocol.anytls => const Color(0xFF34D399),
-    ProxyProtocol.tuic => const Color(0xFF38BDF8),
-    ProxyProtocol.awg => const Color(0xFF2DD4BF),
-    ProxyProtocol.mtproto => const Color(0xFF818CF8),
-    _ => scheme.primary,
-  };
-}

@@ -7,6 +7,9 @@
 param(
     [string]$Screen = "home",
     [string]$Theme = "dark",
+    [string]$Shell = "mobile",
+    [int]$Width = 400,
+    [int]$Height = 900,
     [Parameter(Mandatory = $true)][string]$Out
 )
 
@@ -36,6 +39,7 @@ if (-not (Test-Path $exe)) { throw "Build the preview first: flutter build windo
 
 $env:PREVIEW_SCREEN = $Screen
 $env:PREVIEW_THEME = $Theme
+$env:PREVIEW_SHELL = $Shell
 
 $proc = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru
 try {
@@ -48,9 +52,9 @@ try {
     }
     if ($handle -eq [IntPtr]::Zero) { throw "no window appeared" }
 
-    # Phone-shaped window; the runner clamps to its own minimum, which is fine.
+    # The runner clamps the window to its own minimum, which is fine.
     [void][Win]::ShowWindow($handle, 9)      # SW_RESTORE
-    [void][Win]::MoveWindow($handle, 40, 20, 400, 900, $true)
+    [void][Win]::MoveWindow($handle, 40, 20, $Width, $Height, $true)
     Start-Sleep -Milliseconds 1800           # first frame + fonts
 
     $rect = New-Object Win+RECT

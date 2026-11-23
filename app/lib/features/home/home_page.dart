@@ -1776,11 +1776,11 @@ class _NodeGridCard extends StatelessWidget {
                       ),
                     if (priorityScore != null)
                       Text(
-                        'P $priorityScore',
-                        style: TextStyle(
+                        'P$priorityScore',
+                        style: AppType.mono(
+                          size: 9.5,
+                          weight: FontWeight.w700,
                           color: scheme.tertiary,
-                          fontSize: 10,
-                          fontWeight: FontWeight.w700,
                         ),
                       ),
                   ],
@@ -1793,9 +1793,8 @@ class _NodeGridCard extends StatelessWidget {
                         profile.protocol.label,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w500,
+                        style: AppType.mono(
+                          size: 9.5,
                           color: scheme.onSurfaceVariant,
                         ),
                       ),
@@ -1806,11 +1805,10 @@ class _NodeGridCard extends StatelessWidget {
                     else
                       Text(
                         pingLabel,
-                        style: TextStyle(
+                        style: AppType.mono(
+                          size: 10.5,
+                          weight: FontWeight.w700,
                           color: pingTint,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          fontFeatures: const [FontFeature.tabularFigures()],
                         ),
                       ),
                   ],
