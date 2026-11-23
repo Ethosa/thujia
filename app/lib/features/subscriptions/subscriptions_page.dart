@@ -442,16 +442,26 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
                 ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                  child: FilledButton.icon(
-                    onPressed: state.busy ? null : () => _add(state),
-                    icon: state.busy
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.add_rounded),
-                    label: Text(t.add),
+                  // Hug the content: a 900 px wide primary bar on desktop read
+                  // as a banner, not as a button.
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 280),
+                      child: FilledButton.icon(
+                        onPressed: state.busy ? null : () => _add(state),
+                        icon: state.busy
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.add_rounded, size: 18),
+                        label: Text(t.add),
+                      ),
+                    ),
                   ),
                 ),
                 Padding(

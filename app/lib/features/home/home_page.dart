@@ -17,6 +17,7 @@ import 'package:vpn_mastery/services/speed_probe.dart';
 import 'package:vpn_mastery/theme/app_theme.dart';
 import 'package:vpn_mastery/theme/status_colors.dart';
 import 'package:vpn_mastery/utils/display_labels.dart';
+import 'package:vpn_mastery/models/traffic_tick.dart';
 import 'package:vpn_mastery/utils/traffic_format.dart';
 import 'package:vpn_mastery/features/settings/smart_country_dialog.dart';
 import 'package:vpn_mastery/widgets/app_page_route.dart';
@@ -136,6 +137,13 @@ class HomePage extends StatelessWidget {
                                 _openFiltersSheet(context, state),
                           ),
                   ),
+                  if (!onboarding)
+                    _StatusStrip(
+                      state: state,
+                      compact: compact,
+                      visible:
+                          !state.smartConnect || state.smartConnectShowList,
+                    ),
                 ],
               ),
       ),
@@ -204,7 +212,8 @@ String? _userinfoLine(Subscription sub, AppStrings t) {
     bits.add(
       info.isExpired
           ? t.subExpired
-          : '${t.subExpire} · ${t.subDaysLeft(info.daysLeft ?? 0)}',
+          // "До · ещё 38 дн." read like a broken date; the count alone says it.
+          : t.subDaysLeft(info.daysLeft ?? 0),
     );
   }
   if (info.hasQuota) {
@@ -567,18 +576,21 @@ class _HomePaneState extends State<_HomePane> {
                         if (!smart) ...[
                           Icon(
                             Icons.dns_rounded,
-                            size: 20,
+                            size: 15,
                             color: theme.colorScheme.onSurfaceVariant,
                           ),
-                          const SizedBox(width: 8),
+                          const SizedBox(width: 6),
                           Expanded(
                             child: Text(
-                              t.nodesHeader(listRows.length),
-                              style: theme.textTheme.titleMedium?.copyWith(
-                                fontWeight: FontWeight.w700,
-                              ),
+                              t.nodesHeader(listRows.length).toUpperCase(),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
+                              style: AppType.mono(
+                                size: 10.5,
+                                weight: FontWeight.w700,
+                                color: theme.colorScheme.onSurfaceVariant,
+                                letterSpacing: 0.9,
+                              ),
                             ),
                           ),
                         ] else
@@ -712,6 +724,84 @@ class _HomePaneState extends State<_HomePane> {
                   ),
           ),
       ],
+    );
+  }
+}
+
+/// IDE-style bottom status bar: one mono line that is always there, so the
+/// connection state and the live rate never depend on scrolling back up.
+class _StatusStrip extends StatelessWidget {
+  const _StatusStrip({
+    required this.state,
+    required this.compact,
+    required this.visible,
+  });
+
+  final AppState state;
+  final bool compact;
+  final bool visible;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final status = state.vpnStatus;
+    final (dot, label) = switch (status) {
+      VpnUiStatus.connected => (scheme.statusConnected, 'ON'),
+      VpnUiStatus.connecting => (scheme.statusConnecting, '···'),
+      VpnUiStatus.error => (scheme.error, 'ERR'),
+      VpnUiStatus.disconnected => (scheme.statusMuted, 'OFF'),
+    };
+    final bold = AppType.mono(size: 10, weight: FontWeight.w700, color: dot);
+    final plain = AppType.mono(
+      size: 10,
+      color: scheme.onSurfaceVariant,
+      letterSpacing: 0.2,
+    );
+    final sep = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      child: Text('·', style: plain),
+    );
+
+    return Container(
+      height: compact ? 22 : 24,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      decoration: BoxDecoration(
+        border: Border(top: BorderSide(color: scheme.outlineVariant)),
+        color: scheme.surfaceContainerLowest.withValues(alpha: 0.6),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 6,
+            height: 6,
+            decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 6),
+          Text(label, style: bold),
+          sep,
+          Text(state.t.serversCount(state.profiles.length), style: plain),
+          if (visible && state.pinging) ...[
+            sep,
+            Text(
+              '${state.pingDoneCount}/${state.pingTargetCount}',
+              style: plain,
+            ),
+          ],
+          const Spacer(),
+          ValueListenableBuilder<TrafficTick>(
+            valueListenable: state.traffic,
+            builder: (context, tick, _) {
+              final live = status == VpnUiStatus.connected;
+              return Text(
+                live
+                    ? '↓ ${TrafficFormat.bytesPerSec(tick.rxBps)}  ↑ ${TrafficFormat.bytesPerSec(tick.txBps)}'
+                    : '—',
+                style: plain,
+              );
+            },
+          ),
+        ],
+      ),
     );
   }
 }
@@ -1046,24 +1136,24 @@ class _Hero extends StatelessWidget {
       VpnUiStatus.disconnected => (t.vpnOff, scheme.statusDisconnected),
     };
 
+    // Linear-style chrome: the state lives in one dot and one label, not in a
+    // saturated banner.
     final borderColor = switch (status) {
-      VpnUiStatus.connected => color.withValues(alpha: 0.7),
-      VpnUiStatus.connecting => color.withValues(alpha: 0.55),
-      VpnUiStatus.error => scheme.error.withValues(alpha: 0.7),
-      VpnUiStatus.disconnected => scheme.outline.withValues(alpha: 0.45),
+      VpnUiStatus.connected => color.withValues(alpha: 0.38),
+      VpnUiStatus.connecting => color.withValues(alpha: 0.34),
+      VpnUiStatus.error => scheme.error.withValues(alpha: 0.45),
+      VpnUiStatus.disconnected => scheme.outline.withValues(alpha: 0.36),
     };
     final fill = switch (status) {
-      VpnUiStatus.connected => color.withValues(alpha: 0.10),
-      VpnUiStatus.connecting => color.withValues(alpha: 0.09),
-      VpnUiStatus.error => scheme.error.withValues(alpha: 0.10),
-      VpnUiStatus.disconnected => scheme.surfaceContainerHigh,
+      VpnUiStatus.connected => color.withValues(alpha: 0.055),
+      VpnUiStatus.connecting => color.withValues(alpha: 0.05),
+      VpnUiStatus.error => scheme.error.withValues(alpha: 0.06),
+      VpnUiStatus.disconnected =>
+        scheme.surfaceContainerHigh.withValues(alpha: 0.6),
     };
     final border = switch (status) {
-      VpnUiStatus.disconnected => theme.chrome.boxBorder(
-        scheme.outline.withValues(alpha: 0.45),
-        width: 1.2,
-      ),
-      _ => Border.all(color: borderColor, width: 1.2),
+      VpnUiStatus.disconnected => theme.chrome.boxBorder(borderColor, width: 1),
+      _ => Border.all(color: borderColor, width: 1),
     };
     final outlinedDisconnect = connected || busy;
     final enabled = onToggle != null && (canConnect || connected || busy);
@@ -1071,6 +1161,7 @@ class _Hero extends StatelessWidget {
         ? t.pickServerBelow
         : DisplayLabels.node(profile!, unnamed: t.unnamedServer);
     final buttonTooltip = outlinedDisconnect ? t.disconnect : t.connect;
+    final toggleSize = compact ? 36.0 : 40.0;
 
     return AnimatedContainer(
       duration: const Duration(milliseconds: 280),
@@ -1113,35 +1204,44 @@ class _Hero extends StatelessWidget {
                               Expanded(
                                 child: AnimatedSwitcher(
                                   duration: const Duration(milliseconds: 220),
-                                  child: Text(
-                                    label,
+                                  // Full-width child keeps the label on the
+                                  // left edge; AnimatedSwitcher would centre it.
+                                  child: SizedBox(
                                     key: ValueKey(label),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: theme.textTheme.titleMedium
-                                        ?.copyWith(fontWeight: FontWeight.w700),
+                                    width: double.infinity,
+                                    child: Text(
+                                      label.toUpperCase(),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: AppType.mono(
+                                        size: 10,
+                                        weight: FontWeight.w700,
+                                        color: color,
+                                        letterSpacing: 0.9,
+                                      ),
+                                    ),
                                   ),
                                 ),
                               ),
                               if (showPing && ping != null)
                                 Text(
                                   t.ms(ping!),
-                                  style: TextStyle(
+                                  style: AppType.mono(
+                                    size: 11.5,
+                                    weight: FontWeight.w600,
                                     color: scheme.pingColor(ping),
-                                    fontWeight: FontWeight.w600,
-                                    fontSize: 13,
                                   ),
                                 ),
                             ],
                           ),
-                          const SizedBox(height: 2),
+                          const SizedBox(height: 1),
                           if (profile != null)
                             Row(
                               children: [
                                 CountryFlagIcon(
                                   iso: profile!.countryCode,
-                                  size: 18,
-                                  radius: 5,
+                                  size: 16,
+                                  radius: 4,
                                 ),
                                 const SizedBox(width: 6),
                                 Expanded(
@@ -1150,12 +1250,17 @@ class _Hero extends StatelessWidget {
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: theme.textTheme.bodyMedium?.copyWith(
-                                      fontWeight: FontWeight.w600,
+                                      fontWeight: FontWeight.w500,
+                                      fontSize: 13,
                                     ),
                                   ),
                                 ),
                                 const SizedBox(width: 6),
-                                _ProtocolChip(label: profile!.protocol.label),
+                                _MonoTag(
+                                  label: profile!.protocol.label,
+                                  muted: false,
+                                  size: 11,
+                                ),
                               ],
                             )
                           else
@@ -1180,7 +1285,7 @@ class _Hero extends StatelessWidget {
                         onPressed: onToggleSteps,
                         icon: const Icon(Icons.expand_more_rounded),
                       ),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 6),
                     Semantics(
                       button: true,
                       enabled: enabled,
@@ -1193,10 +1298,10 @@ class _Hero extends StatelessWidget {
                               ? IconButton.filledTonal(
                                   key: const ValueKey('disconnect'),
                                   onPressed: enabled ? onToggle : null,
-                                  iconSize: 28,
+                                  iconSize: compact ? 22 : 24,
                                   style: IconButton.styleFrom(
-                                    minimumSize: const Size(52, 52),
-                                    maximumSize: const Size(52, 52),
+                                    minimumSize: Size.square(toggleSize),
+                                    maximumSize: Size.square(toggleSize),
                                     padding: EdgeInsets.zero,
                                   ),
                                   icon: const Icon(
@@ -1206,10 +1311,10 @@ class _Hero extends StatelessWidget {
                               : IconButton.filled(
                                   key: const ValueKey('connect'),
                                   onPressed: enabled ? onToggle : null,
-                                  iconSize: 28,
+                                  iconSize: compact ? 22 : 24,
                                   style: IconButton.styleFrom(
-                                    minimumSize: const Size(52, 52),
-                                    maximumSize: const Size(52, 52),
+                                    minimumSize: Size.square(toggleSize),
+                                    maximumSize: Size.square(toggleSize),
                                     padding: EdgeInsets.zero,
                                   ),
                                   icon: const Icon(
@@ -1364,6 +1469,10 @@ class _NodeRow extends StatelessWidget {
         : pingStale
             ? (russian ? 'Устар.' : 'Stale')
             : timeout;
+    // One dense row, table-like: the badge column carries what used to be two
+    // stacked chip rows, so a phone screen fits ~40% more nodes.
+    final badge = simple ? null : '${profile.protocol.label}·$transport';
+    final speed = showSpeed ? _speedLabel() : null;
 
     return RepaintBoundary(
       child: Material(
@@ -1373,133 +1482,118 @@ class _NodeRow extends StatelessWidget {
         child: InkWell(
           onTap: onTap,
           onLongPress: onLongPress,
-          child: Row(
-            children: [
-              Expanded(
-                child: Container(
-                  // Accent bar spans the whole row without an IntrinsicHeight.
-                  decoration: BoxDecoration(
-                    border: Border(
-                      left: BorderSide(
-                        width: 2,
-                        color: selected ? scheme.primary : Colors.transparent,
+          child: Container(
+            // Accent bar spans the whole row without an IntrinsicHeight.
+            decoration: BoxDecoration(
+              border: Border(
+                left: BorderSide(
+                  width: 2,
+                  color: selected ? scheme.primary : Colors.transparent,
+                ),
+              ),
+            ),
+            constraints: BoxConstraints(minHeight: compact ? 34 : 38),
+            padding: EdgeInsets.fromLTRB(
+              compact ? 8 : 10,
+              compact ? 4 : 6,
+              compact ? 10 : 12,
+              compact ? 4 : 6,
+            ),
+            child: Row(
+              children: [
+                CountryFlagIcon(
+                  iso: profile.countryCode,
+                  size: compact ? 16 : 18,
+                  radius: 4,
+                ),
+                if (favorite) ...[
+                  const SizedBox(width: 4),
+                  Icon(Icons.star_rounded, size: 12, color: scheme.tertiary),
+                ],
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w500,
+                            fontSize: 13,
+                            letterSpacing: -0.1,
+                          ),
+                        ),
+                      ),
+                      if (badge != null || statusLabel != null)
+                        const SizedBox(width: 6),
+                      if (badge != null)
+                        _MonoTag(label: badge, muted: blocked),
+                      if (statusLabel != null) ...[
+                        const SizedBox(width: 4),
+                        Tooltip(
+                          message: statusTooltip ?? statusLabel!,
+                          child: _MonoTag(label: statusLabel!, warn: true),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                if (priorityScore != null)
+                  SizedBox(
+                    width: 30,
+                    child: Text(
+                      'P$priorityScore',
+                      textAlign: TextAlign.right,
+                      style: AppType.mono(
+                        size: 10,
+                        weight: FontWeight.w700,
+                        color: scheme.tertiary,
                       ),
                     ),
                   ),
-                  child: Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    compact ? 9 : 10,
-                    compact ? 5 : 8,
-                    compact ? 10 : 12,
-                    compact ? 5 : 8,
+                if (speed != null) ...[
+                  Text(
+                    speed,
+                    style: AppType.mono(
+                      size: 10,
+                      color: speedMbps != null
+                          ? scheme.statusConnected
+                          : scheme.statusMuted,
+                    ),
                   ),
-                  child: Row(
-                    children: [
-                      CountryFlagIcon(
-                        iso: profile.countryCode,
-                        size: compact ? 26 : 30,
-                        radius: 6,
-                      ),
-                      if (favorite) ...[
-                        const SizedBox(width: 4),
-                        Icon(
-                          Icons.star_rounded,
-                          size: 16,
-                          color: scheme.tertiary,
-                        ),
-                      ],
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              title,
+                  const SizedBox(width: 8),
+                ],
+                // Fixed width keeps the latency column aligned like a table.
+                SizedBox(
+                  width: 62,
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: Tooltip(
+                      message: pingIsTcp
+                          ? (russian
+                                ? 'TCP до порта — не проверка VPN'
+                                : 'TCP to the port — not a VPN check')
+                          : '',
+                      child: pingPending
+                          ? const PingPendingMark()
+                          : Text(
+                              pingText,
                               maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w600,
-                                fontSize: 13.5,
-                                letterSpacing: -0.1,
-                              ),
-                            ),
-                            if (!simple) ...[
-                              const SizedBox(height: 3),
-                              Wrap(
-                                spacing: 6,
-                                runSpacing: 4,
-                                children: [
-                                  _ProtocolChip(
-                                    label: profile.protocol.label,
-                                    muted: blocked,
-                                  ),
-                                  _ProtocolChip(label: transport, muted: true),
-                                  if (statusLabel != null)
-                                    Tooltip(
-                                      message: statusTooltip ?? statusLabel!,
-                                      child: _ProtocolChip(
-                                        label: statusLabel!,
-                                        muted: true,
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          if (priorityScore != null)
-                            Text(
-                              'P $priorityScore',
+                              overflow: TextOverflow.clip,
                               style: AppType.mono(
-                                size: 10.5,
-                                weight: FontWeight.w700,
-                                color: scheme.tertiary,
+                                size: 11.5,
+                                weight: FontWeight.w600,
+                                color: color,
                               ),
                             ),
-                          Tooltip(
-                            message: pingIsTcp
-                                ? (russian
-                                      ? 'TCP до порта — не проверка VPN'
-                                      : 'TCP to the port — not a VPN check')
-                                : '',
-                            child: pingPending
-                                ? const PingPendingMark()
-                                : Text(
-                                    pingText,
-                                    style: AppType.mono(
-                                      size: 11.5,
-                                      weight: FontWeight.w600,
-                                      color: color,
-                                    ),
-                                  ),
-                          ),
-                          if (showSpeed) ...[
-                            const SizedBox(height: 2),
-                            Text(
-                              _speedLabel(),
-                              style: AppType.mono(
-                                size: 10.5,
-                                color: speedMbps != null
-                                    ? scheme.statusConnected
-                                    : scheme.statusMuted,
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ],
-                  ),
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -1802,34 +1896,48 @@ class _CountryFilterLabel extends StatelessWidget {
   }
 }
 
-class _ProtocolChip extends StatelessWidget {
-  const _ProtocolChip({required this.label, this.muted = false});
+/// Inline monospace token: the IDE-style badge that replaced the chip rows.
+class _MonoTag extends StatelessWidget {
+  const _MonoTag({
+    required this.label,
+    this.muted = true,
+    this.warn = false,
+    this.size = 9.5,
+  });
 
   final String label;
   final bool muted;
+  final bool warn;
+  final double size;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final fg = muted ? scheme.onSurfaceVariant : scheme.primary;
+    final fg = warn
+        ? scheme.error
+        : muted
+            ? scheme.onSurfaceVariant
+            : scheme.primary;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+      constraints: const BoxConstraints(maxWidth: 132),
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
       decoration: BoxDecoration(
-        color: fg.withValues(alpha: muted ? 0.08 : 0.14),
-        borderRadius: BorderRadius.circular(4),
-        border: Border.all(
-          color: fg.withValues(alpha: muted ? 0.16 : 0.28),
-        ),
+        color: fg.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(3),
+        border: Border.all(color: fg.withValues(alpha: 0.22)),
       ),
       child: Text(
         label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
         style: AppType.mono(
-          size: 9.5,
+          size: size,
           weight: FontWeight.w600,
           color: fg,
-          letterSpacing: 0.3,
+          letterSpacing: 0.2,
         ),
       ),
     );
   }
 }
+

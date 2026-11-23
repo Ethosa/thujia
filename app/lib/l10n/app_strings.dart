@@ -951,7 +951,7 @@ class AppStrings {
       ? 'Сейчас нет измерений. Нажмите «Пинг» или подождите автопроверку.'
       : 'No measurements yet. Tap Ping or wait for the automatic check.';
 
-  String get subExpire => isRu ? 'До' : 'Until';
+  String get subExpire => isRu ? 'Срок' : 'Until';
   String get subQuota => isRu ? 'Трафик' : 'Traffic';
   String get subExpired => isRu ? 'Подписка истекла' : 'Subscription expired';
   String subDaysLeft(int n) => isRu ? 'ещё $n дн.' : '$n days left';

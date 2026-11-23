@@ -236,8 +236,11 @@ class CountryCode {
     r'[\u{1F1E6}-\u{1F1FF}]{2}',
     unicode: true,
   );
-  static final _leadingJunkRe = RegExp(r'^[\s\-_/|]+');
-  static const _isoSeparators = ' \t\n\r\f\v-_/|';
+  static final _leadingJunkRe = RegExp(r'^[\s\-_/|·•]+');
+  // `·` and `•` matter: panels write "🇳🇱 NL · Amsterdam", and leaving
+  // the dot behind showed a dangling "· Amsterdam" once the flag and the
+  // ISO code were stripped.
+  static const _isoSeparators = r' \t\n\r\f\v-_/|·•';
 
   /// `DisplayLabels.node` runs this for every visible row on every rebuild;
   /// memoise it instead of re-scanning ~50 emoji entries each time.

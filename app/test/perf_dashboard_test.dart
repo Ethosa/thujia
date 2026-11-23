@@ -103,10 +103,11 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('Дашборд'), findsWidgets);
-    expect(find.text('VPN выключен'), findsOneWidget);
-    expect(find.text('Пинг узла'), findsOneWidget);
-    expect(find.text('Загрузка'), findsOneWidget);
-    expect(find.text('Отдача'), findsOneWidget);
+    // The hero renders its labels as uppercase IDE-style captions.
+    expect(find.text('VPN ВЫКЛЮЧЕН'), findsOneWidget);
+    expect(find.text('ПИНГ УЗЛА'), findsOneWidget);
+    expect(find.text('ЗАГРУЗКА'), findsOneWidget);
+    expect(find.text('ОТДАЧА'), findsOneWidget);
     expect(
       find.text(
         'Сейчас нет измерений. Нажмите «Пинг» или подождите автопроверку.',

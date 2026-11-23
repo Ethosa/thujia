@@ -1,129 +1,123 @@
 import 'package:flutter/material.dart';
-import 'package:vpn_mastery/theme/status_colors.dart';
 import 'package:vpn_mastery/utils/ping_histogram.dart';
+import 'package:vpn_mastery/theme/app_theme.dart';
+import 'package:vpn_mastery/theme/status_colors.dart';
 
+/// Latency distribution as IDE-style meter rows: label, thin meter, count.
+/// Replaces the tall blocky bar chart, which ate 120 px to say four numbers.
 class PingHistogramChart extends StatelessWidget {
   const PingHistogramChart({
     super.key,
     required this.histogram,
     required this.labels,
-    this.height = 96,
   });
 
   final PingHistogram histogram;
   final List<String> labels;
-  final double height;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final theme = Theme.of(context);
     final maxCount = histogram.maxCount < 1 ? 1 : histogram.maxCount;
     final colors = [
       scheme.statusConnected,
-      scheme.statusConnected.withValues(alpha: 0.78),
+      scheme.statusConnected.withValues(alpha: 0.72),
       scheme.statusConnecting,
       scheme.statusWarn,
       scheme.statusMuted,
     ];
+    final reduce = MediaQuery.disableAnimationsOf(context);
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SizedBox(
-          height: height,
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              for (var i = 0; i < histogram.counts.length; i++) ...[
-                if (i > 0) const SizedBox(width: 8),
+        for (var i = 0; i < histogram.counts.length && i < labels.length; i++)
+          Padding(
+            padding: EdgeInsets.only(top: i == 0 ? 0 : 5),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 50,
+                  child: Text(
+                    labels[i],
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppType.mono(
+                      size: 9.5,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+                // A capped meter keeps the distribution readable on a wide
+                // window instead of stretching a 4 px line across the card.
                 Expanded(
-                  child: _PingBar(
-                    count: histogram.counts[i],
-                    maxCount: maxCount,
-                    color: colors[i % colors.length],
-                    track: scheme.surfaceContainerHighest,
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 280),
+                      child: _Meter(
+                        factor: (histogram.counts[i] / maxCount).clamp(0.0, 1.0),
+                        color: colors[i % colors.length],
+                        track: scheme.outlineVariant,
+                        reduce: reduce,
+                      ),
+                    ),
+                  ),
+                ),
+                SizedBox(
+                  width: 26,
+                  child: Text(
+                    '${histogram.counts[i]}',
+                    textAlign: TextAlign.right,
+                    style: AppType.mono(
+                      size: 10,
+                      weight: FontWeight.w700,
+                      color: histogram.counts[i] == 0
+                          ? scheme.onSurfaceVariant
+                          : colors[i % colors.length],
+                    ),
                   ),
                 ),
               ],
-            ],
+            ),
           ),
-        ),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            for (var i = 0; i < labels.length; i++)
-              Expanded(
-                child: Column(
-                  children: [
-                    Text(
-                      '${histogram.counts[i]}',
-                      textAlign: TextAlign.center,
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        fontWeight: FontWeight.w700,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                        color: scheme.onSurface,
-                      ),
-                    ),
-                    Text(
-                      labels[i],
-                      textAlign: TextAlign.center,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-          ],
-        ),
       ],
     );
   }
 }
 
-class _PingBar extends StatelessWidget {
-  const _PingBar({
-    required this.count,
-    required this.maxCount,
+class _Meter extends StatelessWidget {
+  const _Meter({
+    required this.factor,
     required this.color,
     required this.track,
+    required this.reduce,
   });
 
-  final int count;
-  final int maxCount;
+  final double factor;
   final Color color;
   final Color track;
+  final bool reduce;
 
   @override
   Widget build(BuildContext context) {
-    final reduce = MediaQuery.disableAnimationsOf(context);
-    final factor = (count / maxCount).clamp(0.0, 1.0);
     return TweenAnimationBuilder<double>(
       tween: Tween(begin: 0, end: factor),
-      duration: reduce
-          ? Duration.zero
-          : const Duration(milliseconds: 560),
+      duration: reduce ? Duration.zero : const Duration(milliseconds: 480),
       curve: Curves.easeOutCubic,
       builder: (context, value, _) {
-        return DecoratedBox(
-          decoration: BoxDecoration(
-            color: track,
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: Align(
-            alignment: Alignment.bottomCenter,
-            child: FractionallySizedBox(
-              heightFactor: value < 0.02 && count > 0 ? 0.02 : value,
-              widthFactor: 1,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(8),
-                  color: color,
-                ),
+        return SizedBox(
+          height: 5,
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: ColoredBox(color: track.withValues(alpha: 0.55)),
               ),
-            ),
+              FractionallySizedBox(
+                widthFactor: value <= 0 ? 0.0 : value,
+                child: ColoredBox(color: color),
+              ),
+            ],
           ),
         );
       },

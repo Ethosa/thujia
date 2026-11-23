@@ -68,7 +68,6 @@ class _DashboardBodyState extends State<_DashboardBody>
     with TickerProviderStateMixin {
   Timer? _clock;
   late final AnimationController _enter;
-  late final AnimationController _breathe;
 
   @override
   void initState() {
@@ -77,10 +76,6 @@ class _DashboardBodyState extends State<_DashboardBody>
       vsync: this,
       duration: const Duration(milliseconds: 780),
     );
-    _breathe = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 2600),
-    )..repeat(reverse: true);
     _clock = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted) return;
       if (widget.state.vpnStatus == VpnUiStatus.connected ||
@@ -96,11 +91,8 @@ class _DashboardBodyState extends State<_DashboardBody>
     final reduce = MediaQuery.disableAnimationsOf(context);
     if (reduce) {
       _enter.value = 1;
-      _breathe.stop();
-      _breathe.value = 0;
-    } else {
-      if (_enter.isDismissed) _enter.forward();
-      if (!_breathe.isAnimating) _breathe.repeat(reverse: true);
+    } else if (_enter.isDismissed) {
+      _enter.forward();
     }
   }
 
@@ -108,34 +100,15 @@ class _DashboardBodyState extends State<_DashboardBody>
   void dispose() {
     _clock?.cancel();
     _enter.dispose();
-    _breathe.dispose();
     super.dispose();
-  }
-
-  /// The breathing wash only exists for the connected/connecting card. Leaving
-  /// the controller repeating while disconnected repainted the hero card at
-  /// 60 fps to draw nothing.
-  void _syncBreathe() {
-    final status = widget.state.vpnStatus;
-    final active = status == VpnUiStatus.connected ||
-        status == VpnUiStatus.connecting;
-    if (active) {
-      if (!_breathe.isAnimating &&
-          !MediaQuery.disableAnimationsOf(context)) {
-        _breathe.repeat(reverse: true);
-      }
-    } else if (_breathe.isAnimating) {
-      _breathe.stop();
-    }
   }
 
   @override
   Widget build(BuildContext context) {
     final state = widget.state;
-    _syncBreathe();
     final t = state.t;
     final wide = isDesktopHost && MediaQuery.sizeOf(context).width >= 900;
-    final hero = _SessionHero(state: state, t: t, breathe: _breathe);
+    final hero = _SessionHero(state: state, t: t);
     final traffic = _TrafficCard(state: state, t: t);
     final ping = _PingCard(state: state, t: t);
     final history = _HistoryCard(state: state, t: t);
@@ -182,24 +155,20 @@ class _DashboardBodyState extends State<_DashboardBody>
 }
 
 class _SessionHero extends StatelessWidget {
-  const _SessionHero({
-    required this.state,
-    required this.t,
-    required this.breathe,
-  });
+  const _SessionHero({required this.state, required this.t});
 
   final AppState state;
   final AppStrings t;
-  final Animation<double> breathe;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final profile = state.selectedProfile;
-    final connected = state.vpnStatus == VpnUiStatus.connected;
-    final connecting = state.vpnStatus == VpnUiStatus.connecting;
-    final (label, color) = switch (state.vpnStatus) {
+    final status = state.vpnStatus;
+    final connected = status == VpnUiStatus.connected;
+    final connecting = status == VpnUiStatus.connecting;
+    final (label, color) = switch (status) {
       VpnUiStatus.connected => (t.vpnOn, scheme.statusConnected),
       VpnUiStatus.connecting => (
         state.reconnecting ? t.reconnecting : t.connecting,
@@ -215,167 +184,273 @@ class _SessionHero extends StatelessWidget {
     final node = profile == null
         ? '—'
         : DisplayLabels.node(profile, unnamed: t.unnamedServer);
+    final note = connected
+        ? state.exitIpChecking
+              ? t.exitIpChecking
+              : (state.exitIp == null || state.exitIp!.isEmpty)
+              ? t.tunnelVerified
+              : '${t.exitIp} ${state.exitIp}'
+        : null;
 
-    return AnimatedBuilder(
-      animation: breathe,
-      builder: (context, child) {
-        final wash = connected
-            ? color.withValues(alpha: 0.10 + breathe.value * 0.07)
-            : connecting
-            ? color.withValues(alpha: 0.08 + breathe.value * 0.05)
-            : Colors.transparent;
-        return Container(
-          decoration: BoxDecoration(
-            color: Color.alphaBlend(wash, scheme.surfaceContainerHigh),
-            borderRadius: BorderRadius.circular(AppTheme.radius),
-            border: Border.all(
-              color: color.withValues(
-                alpha: connected || connecting ? 0.28 : 0.12,
+    return Container(
+      decoration: BoxDecoration(
+        color: connected
+            ? color.withValues(alpha: 0.05)
+            : scheme.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(AppTheme.radius),
+        border: Border.all(
+          color: connected || connecting
+              ? color.withValues(alpha: 0.30)
+              : scheme.outlineVariant,
+        ),
+      ),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              StatusPulse(
+                color: color,
+                connecting: connecting,
+                connected: connected,
+                compact: true,
               ),
-            ),
-          ),
-          child: child,
-        );
-      },
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                StatusPulse(
-                  color: color,
-                  connecting: connecting,
-                  connected: connected,
-                ),
-                const SizedBox(width: 4),
-                Expanded(
-                  child: AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 280),
-                    child: Text(
-                      label,
-                      key: ValueKey(label),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w800,
-                        color: color,
-                      ),
-                    ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  label.toUpperCase(),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppType.mono(
+                    size: 10,
+                    weight: FontWeight.w700,
+                    color: color,
+                    letterSpacing: 0.9,
                   ),
                 ),
-                _HeroStat(caption: t.dashUptime, value: uptime),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                CountryFlagIcon(iso: profile?.countryCode, size: 22, radius: 5),
-                const SizedBox(width: 8),
-                Expanded(
+              ),
+              Text(
+                '${t.dashUptime.toUpperCase()} ',
+                style: AppType.mono(
+                  size: 9.5,
+                  weight: FontWeight.w700,
+                  color: scheme.onSurfaceVariant,
+                  letterSpacing: 0.8,
+                ),
+              ),
+              Text(
+                uptime,
+                style: AppType.mono(
+                  size: 11,
+                  weight: FontWeight.w600,
+                  color: scheme.onSurface,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              CountryFlagIcon(iso: profile?.countryCode, size: 15, radius: 4),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  node,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w500,
+                    fontSize: 12.5,
+                  ),
+                ),
+              ),
+              if (note != null) ...[
+                const SizedBox(width: 6),
+                Flexible(
                   child: Text(
-                    node,
+                    '\u00b7 $note',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
+                    style: AppType.mono(
+                      size: 10,
+                      color: scheme.onSurfaceVariant,
                     ),
                   ),
                 ),
-                _HeroStat(
-                  caption: t.dashNodePing,
-                  value: ping == null ? '—' : t.ms(ping),
-                  color: scheme.pingColor(ping),
-                ),
               ],
-            ),
-            if (connected && ping != null && ping >= 1000) ...[
-              const SizedBox(height: 8),
-              Text(
-                t.dashSlowTunnel,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: scheme.statusWarn,
-                ),
-              ),
             ],
-            if (connected) ...[
-              const SizedBox(height: 8),
-              Text(
-                state.exitIpChecking
-                    ? t.exitIpChecking
-                    : (state.exitIp == null || state.exitIp!.isEmpty)
-                    ? t.tunnelVerified
-                    : '${t.exitIp} ${state.exitIp}',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-            const SizedBox(height: 16),
-            ValueListenableBuilder<TrafficTick>(
-              valueListenable: state.traffic,
-              builder: (context, tick, _) {
-                final peak = _peakBps(tick.samples);
-                return Row(
-                  children: [
-                    Expanded(
-                      child: _RateBlock(
-                        icon: Icons.download_rounded,
-                        color: scheme.statusConnected,
-                        caption: t.dashDownload,
-                        bps: tick.rxBps,
-                        peak: peak,
-                        alignEnd: false,
-                      ),
-                    ),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: _RateBlock(
-                        icon: Icons.upload_rounded,
-                        color: scheme.primary,
-                        caption: t.dashUpload,
-                        bps: tick.txBps,
-                        peak: peak,
-                        alignEnd: true,
-                      ),
-                    ),
-                  ],
-                );
-              },
+          ),
+          if (connected && ping != null && ping >= 1000) ...[
+            const SizedBox(height: 4),
+            Text(
+              t.dashSlowTunnel,
+              style: AppType.mono(size: 10, color: scheme.statusWarn),
             ),
           ],
-        ),
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 10),
+            child: Divider(height: 1),
+          ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Expanded(
+                child: ValueListenableBuilder<TrafficTick>(
+                  valueListenable: state.traffic,
+                  builder: (context, tick, _) => _RateStat(
+                    caption: t.dashDownload,
+                    color: scheme.statusConnected,
+                    bps: tick.rxBps,
+                    peak: _peakBps(tick.samples),
+                    icon: Icons.download_rounded,
+                  ),
+                ),
+              ),
+              const _StatDivider(),
+              Expanded(
+                child: ValueListenableBuilder<TrafficTick>(
+                  valueListenable: state.traffic,
+                  builder: (context, tick, _) => _RateStat(
+                    caption: t.dashUpload,
+                    color: scheme.primary,
+                    bps: tick.txBps,
+                    peak: _peakBps(tick.samples),
+                    icon: Icons.upload_rounded,
+                  ),
+                ),
+              ),
+              const _StatDivider(),
+              Expanded(
+                child: _MetricStat(
+                  caption: t.dashNodePing,
+                  value: ping == null ? '\u2014' : t.ms(ping),
+                  color: scheme.pingColor(ping),
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
 }
 
-class _HeroStat extends StatelessWidget {
-  const _HeroStat({required this.caption, required this.value, this.color});
-
-  final String caption;
-  final String value;
-  final Color? color;
+class _StatDivider extends StatelessWidget {
+  const _StatDivider();
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    return Container(
+      width: 1,
+      height: 30,
+      margin: const EdgeInsets.symmetric(horizontal: 10),
+      color: Theme.of(context).colorScheme.outlineVariant,
+    );
+  }
+}
+
+/// Label above, tabular mono number below, and a 2 px meter underneath.
+class _RateStat extends StatelessWidget {
+  const _RateStat({
+    required this.caption,
+    required this.color,
+    required this.bps,
+    required this.peak,
+    required this.icon,
+  });
+
+  final String caption;
+  final Color color;
+  final int bps;
+  final int peak;
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final fill = peak <= 0 ? 0.0 : (bps / peak).clamp(0.0, 1.0);
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.end,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
       children: [
-        Text(
-          caption,
-          style: theme.textTheme.labelSmall?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
+        Row(
+          children: [
+            Icon(icon, size: 11, color: color),
+            const SizedBox(width: 4),
+            Flexible(
+              child: Text(
+                caption.toUpperCase(),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppType.mono(
+                  size: 9.5,
+                  weight: FontWeight.w700,
+                  color: scheme.onSurfaceVariant,
+                  letterSpacing: 0.8,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 3),
+        LiveRateLabel(
+          bps: bps,
+          style: AppType.mono(
+            size: 16,
+            weight: FontWeight.w700,
+            color: color,
+            height: 1.1,
+            letterSpacing: -0.4,
           ),
         ),
+        const SizedBox(height: 5),
+        _ThinMeter(fill: fill, color: color),
+      ],
+    );
+  }
+}
+
+class _MetricStat extends StatelessWidget {
+  const _MetricStat({
+    required this.caption,
+    required this.value,
+    required this.color,
+  });
+
+  final String caption;
+  final String value;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          caption.toUpperCase(),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: AppType.mono(
+            size: 9.5,
+            weight: FontWeight.w700,
+            color: scheme.onSurfaceVariant,
+            letterSpacing: 0.8,
+          ),
+        ),
+        const SizedBox(height: 3),
         Text(
           value,
-          style: theme.textTheme.titleSmall?.copyWith(
-            fontWeight: FontWeight.w800,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: AppType.mono(
+            size: 16,
+            weight: FontWeight.w700,
             color: color,
-            fontFeatures: const [FontFeature.tabularFigures()],
+            height: 1.1,
+            letterSpacing: -0.4,
           ),
         ),
       ],
@@ -383,61 +458,35 @@ class _HeroStat extends StatelessWidget {
   }
 }
 
-class _RateBlock extends StatelessWidget {
-  const _RateBlock({
-    required this.icon,
-    required this.color,
-    required this.caption,
-    required this.bps,
-    required this.peak,
-    required this.alignEnd,
-  });
+/// 2 px hairline meter: reads as a sparkline, not as a Material progress bar.
+class _ThinMeter extends StatelessWidget {
+  const _ThinMeter({required this.fill, required this.color});
 
-  final IconData icon;
+  final double fill;
   final Color color;
-  final String caption;
-  final int bps;
-  final int peak;
-  final bool alignEnd;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final fill = peak <= 0 ? 0.0 : (bps / peak).clamp(0.0, 1.0);
-    return Column(
-      crossAxisAlignment: alignEnd
-          ? CrossAxisAlignment.end
-          : CrossAxisAlignment.start,
-      children: [
-        Row(
-          mainAxisAlignment: alignEnd
-              ? MainAxisAlignment.end
-              : MainAxisAlignment.start,
-          children: [
-            Icon(icon, size: 16, color: color),
-            const SizedBox(width: 6),
-            LiveRateLabel(
-              bps: bps,
-              style: AppType.mono(
-                size: 17,
-                weight: FontWeight.w700,
-                color: color,
-                height: 1.1,
-                letterSpacing: -0.4,
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    final track = Theme.of(context).colorScheme.outlineVariant;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: fill.clamp(0.0, 1.0)),
+      duration: reduce ? Duration.zero : const Duration(milliseconds: 420),
+      curve: Curves.easeOutCubic,
+      builder: (context, value, _) {
+        return SizedBox(
+          height: 2,
+          child: Stack(
+            children: [
+              Positioned.fill(child: ColoredBox(color: track)),
+              FractionallySizedBox(
+                widthFactor: value <= 0 ? 0.0 : value,
+                child: ColoredBox(color: color),
               ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 2),
-        Text(
-          caption,
-          style: theme.textTheme.labelSmall?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
+            ],
           ),
-        ),
-        const SizedBox(height: 8),
-        DashMeter(fill: fill, color: color),
-      ],
+        );
+      },
     );
   }
 }
@@ -663,7 +712,6 @@ class _PingCard extends StatelessWidget {
                           PingHistogramChart(
                             histogram: hist,
                             labels: labels,
-                            height: 88,
                           ),
                         if (state.pinging && hist.isEmpty)
                           PingProgressBanner(

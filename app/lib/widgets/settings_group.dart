@@ -25,24 +25,25 @@ class SettingsGroup extends StatelessWidget {
     final desktop = isDesktopHost;
 
     return Padding(
-      padding: EdgeInsets.only(bottom: desktop ? 0 : 18),
+      padding: EdgeInsets.only(bottom: desktop ? 0 : 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (heading)
             Padding(
-              padding: EdgeInsets.fromLTRB(desktop ? 16 : 4, 2, 16, 8),
+              padding: EdgeInsets.fromLTRB(desktop ? 16 : 2, 4, 16, 6),
               child: Row(
                 crossAxisAlignment: subtitle != null
                     ? CrossAxisAlignment.start
                     : CrossAxisAlignment.center,
                 children: [
                   if (icon != null) ...[
-                    if (desktop)
-                      Icon(icon, size: 20, color: scheme.primary)
-                    else
-                      SettingsLeadingIcon(icon!),
-                    SizedBox(width: desktop ? 8 : 10),
+                    Icon(
+                      icon,
+                      size: desktop ? 16 : 12,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                    SizedBox(width: desktop ? 8 : 6),
                   ],
                   Expanded(
                     child: Column(
@@ -60,14 +61,14 @@ class SettingsGroup extends StatelessWidget {
                                   : 0,
                             ),
                             child: Text(
-                              title!,
+                              title!.toUpperCase(),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.labelSmall?.copyWith(
+                              style: AppType.mono(
+                                size: 9.5,
+                                weight: FontWeight.w700,
                                 color: scheme.onSurfaceVariant,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: 0.9,
-                                fontSize: 10.5,
+                                letterSpacing: 1.0,
                               ),
                             ),
                           ),
@@ -77,6 +78,7 @@ class SettingsGroup extends StatelessWidget {
                             subtitle!,
                             style: theme.textTheme.bodySmall?.copyWith(
                               color: scheme.onSurfaceVariant,
+                              fontSize: 11.5,
                               height: 1.35,
                             ),
                           ),
@@ -127,15 +129,15 @@ class SettingsLeadingIcon extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final desktop = isDesktopHost;
     final scale = desktop ? desktopUiScaleOf(context) : 1.0;
-    final box = (desktop ? 28.0 : 26.0) * scale;
-    final glyph = (desktop ? 16.0 : 15.0) * scale;
+    final box = (desktop ? 26.0 : 22.0) * scale;
+    final glyph = (desktop ? 15.0 : 13.0) * scale;
     return Container(
       width: box,
       height: box,
       alignment: Alignment.center,
       decoration: BoxDecoration(
         color: scheme.onSurface.withValues(alpha: 0.06),
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(5),
         border: Border.all(color: scheme.outlineVariant),
       ),
       child: Icon(icon, color: scheme.onSurfaceVariant, size: glyph),
@@ -199,14 +201,17 @@ class SettingsNavCard extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     return Material(
-      color: scheme.surfaceContainerHigh,
-      borderRadius: BorderRadius.circular(12),
+      color: scheme.surfaceContainerLow,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppTheme.radius),
+        side: BorderSide(color: scheme.outlineVariant),
+      ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
         hoverColor: scheme.onSurface.withValues(alpha: 0.05),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+          padding: const EdgeInsets.fromLTRB(12, 9, 10, 9),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
@@ -221,27 +226,29 @@ class SettingsNavCard extends StatelessWidget {
                       title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 13,
                       ),
                     ),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 2),
                     Text(
                       subtitle,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: scheme.onSurfaceVariant,
-                        height: 1.35,
+                        fontSize: 11.5,
+                        height: 1.3,
                       ),
                     ),
                   ],
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
               Icon(
                 Icons.chevron_right_rounded,
-                size: desktopIconSize(context, 24),
+                size: desktopIconSize(context, 18),
                 color: scheme.onSurfaceVariant,
               ),
             ],
