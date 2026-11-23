@@ -112,10 +112,13 @@ set(THUJIA_BIN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/bin")
 foreach(THUJIA_SIDE IN ITEMS
     sing-box.exe wintun.dll
     xray.exe mihomo.exe amneziawg-go.exe awg.exe trusttunnel.exe
-    olcrtc.exe mieru.exe qwdtt.exe csqtt.exe
+    olcrtc.exe mieru.exe qwdtt.exe csqtt.exe openflux.exe thujia-adblock.exe
+    # trusttunnel (Naive) loads cronet at runtime.
+    libcronet.dll
     sing-box.version.txt xray.version.txt mihomo.version.txt
     amneziawg-go.version.txt trusttunnel.version.txt
-    olcrtc.version.txt mieru.version.txt qwdtt.version.txt csqtt.version.txt)
+    olcrtc.version.txt mieru.version.txt qwdtt.version.txt csqtt.version.txt
+    openflux.version.txt thujia-adblock.version.txt libcronet.version.txt)
   if(EXISTS "${THUJIA_BIN_DIR}/${THUJIA_SIDE}")
     install(FILES "${THUJIA_BIN_DIR}/${THUJIA_SIDE}"
       DESTINATION "${INSTALL_BUNDLE_LIB_DIR}" COMPONENT Runtime)

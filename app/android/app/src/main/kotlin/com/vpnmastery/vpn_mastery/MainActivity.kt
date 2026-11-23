@@ -343,6 +343,12 @@ class MainActivity : FlutterFragmentActivity() {
                             replyOnMain(result) { aboutInfo() }
                         }
                     }
+                    "coresInfo" -> {
+                        runOnWorker {
+                            val rows = coresInfo()
+                            replyOnMain(result) { rows }
+                        }
+                    }
                     "listInstalledApps" -> {
                         runOnWorker {
                             replyOnMain(result) { listInstalledApps() }
@@ -676,6 +682,71 @@ class MainActivity : FlutterFragmentActivity() {
         val waiting = pendingPrepareResults.toList()
         pendingPrepareResults.clear()
         waiting.forEach { runCatching { it.success(granted) } }
+    }
+
+    /**
+     * Every bundled engine with the version marker written next to its
+     * binary next to the version the build *declares*. The two drifted apart
+     * (About claimed mihomo 1.19.34 while the shipped .so was 1.19.31), so
+     * the mismatch is reported instead of silently believed.
+     */
+    private fun coresInfo(): List<Map<String, Any?>> {
+        val libDir = applicationInfo.nativeLibraryDir?.let { File(it) }
+        fun marker(name: String): String {
+            libDir?.let { dir ->
+                val f = File(dir, "$name.version.txt")
+                if (f.isFile) return runCatching { f.readText().trim() }.getOrDefault("")
+            }
+            return runCatching {
+                assets.open("$name.version.txt").bufferedReader().use { it.readText().trim() }
+            }.getOrDefault("")
+        }
+        fun present(lib: String): Boolean {
+            libDir ?: return true
+            return File(libDir, lib).isFile
+        }
+        val rows = mutableListOf<Map<String, Any?>>()
+        fun add(
+            id: String,
+            label: String,
+            lib: String,
+            declared: String,
+            markerName: String = lib.removeSuffix(".so"),
+            asset: Boolean = false,
+        ) {
+            val bundled = marker(markerName).ifEmpty { marker(lib) }
+            val exists = if (asset) {
+                runCatching { assets.open(lib).close() }.isSuccess
+            } else {
+                present(lib)
+            }
+            rows.add(
+                mapOf(
+                    "id" to id,
+                    "label" to label,
+                    "lib" to lib,
+                    "present" to exists,
+                    "declared" to declared,
+                    "bundled" to bundled,
+                ),
+            )
+        }
+        add("singbox", "sing-box", "libbox.so", CoreVersions.SINGBOX, "libbox_version")
+        add("xray", "Xray", "libgojni.so", CoreVersions.XRAY, "xray_core_version")
+        add("mihomo", "Mihomo", "libmihomo.so", CoreVersions.MIHOMO)
+        add("awg", "AmneziaWG", "libam.so", CoreVersions.AMNEZIAWG)
+        add(
+            "trusttunnel",
+            "TrustTunnel",
+            "libtrusttunnel_android.so",
+            CoreVersions.TRUSTTUNNEL,
+        )
+        add("olcrtc", "olcRTC", "olcrtc-gojni-arm64.so", CoreVersions.OLCRTC, "olcrtc_version", asset = true)
+        add("mieru", "Mieru", "libmieru.so", CoreVersions.MIERU)
+        add("qwdtt", "qWDTT", "libqwdtt.so", CoreVersions.QWDTT)
+        add("csqtt", "CSQTT", "libcsqtt.so", CoreVersions.CSQTT)
+        add("openflux", "OpenFlux", "libopenflux.so", CoreVersions.OPENFLUX)
+        return rows
     }
 
     private fun aboutInfo(): Map<String, Any?> {

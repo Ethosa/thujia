@@ -18,6 +18,7 @@ import 'package:vpn_mastery/platform/vpn_engine.dart';
 import 'package:vpn_mastery/platform/vpn_types.dart';
 import 'package:vpn_mastery/platform/windows_host.dart';
 import 'package:vpn_mastery/platform/windows_tun_traffic.dart';
+import 'package:vpn_mastery/services/core_info.dart';
 import 'package:vpn_mastery/utils/diag_log_tail.dart';
 import 'package:vpn_mastery/services/adblock_catalog.dart';
 import 'package:vpn_mastery/services/geo_route.dart';
@@ -1988,6 +1989,40 @@ class DesktopTunEngine implements VpnEngine {
     String level = 'I',
   }) async {
     _pushLog(_stamp(level, tag, message));
+  }
+
+  /// Desktop cores are plain sidecar executables: present + their own
+  /// `*.version.txt`. No declared-vs-bundled drift to report here.
+  @override
+  Future<List<CoreInfo>> coresInfo() async {
+    const engines = <String, String>{
+      'sing-box': 'sing-box',
+      'xray': 'Xray',
+      'mihomo': 'Mihomo',
+      'amneziawg-go': 'AmneziaWG',
+      'trusttunnel': 'TrustTunnel',
+      'olcrtc': 'olcRTC',
+      'mieru': 'Mieru',
+      'qwdtt': 'qWDTT',
+      'csqtt': 'CSQTT',
+      'openflux': 'OpenFlux',
+    };
+    final rows = <CoreInfo>[];
+    for (final entry in engines.entries) {
+      final exe = _bundled(entry.key);
+      final present = exe.existsSync();
+      rows.add(
+        CoreInfo(
+          id: entry.key,
+          label: entry.value,
+          lib: exe.path,
+          present: present,
+          declared: '',
+          bundled: present ? (_tryReadVersionTxt(exe) ?? '') : '',
+        ),
+      );
+    }
+    return rows;
   }
 
   /// The desktop engine keeps its own in-memory journal for the log pane, so

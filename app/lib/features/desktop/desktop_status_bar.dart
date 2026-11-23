@@ -204,7 +204,7 @@ class DesktopStatusBar extends StatelessWidget {
                 size: iconSize,
                 onPressed: state.busy || state.subscriptions.isEmpty
                     ? null
-                    : state.refreshAllSubscriptions,
+                    : () => state.refreshAllSubscriptions(),
               ),
               _BarIcon(
                 tooltip: t.settingsDiagnostics,

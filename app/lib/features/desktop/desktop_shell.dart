@@ -166,7 +166,9 @@ class _DesktopShellState extends State<DesktopShell> {
           label: t.updateAll,
           icon: Icons.refresh_rounded,
           keywords: const ['refresh', 'update', 'sync'],
-          run: () => state.refreshAllSubscriptions(),
+          run: () async {
+            await state.refreshAllSubscriptions();
+          },
         ),
         AppCommand(
           section: t.appearance,

@@ -20,7 +20,10 @@ import 'package:vpn_mastery/features/dashboard/dashboard_page.dart';
 import 'package:vpn_mastery/features/desktop/desktop_nav.dart';
 import 'package:vpn_mastery/features/desktop/desktop_shell.dart';
 import 'package:vpn_mastery/features/home/home_page.dart';
+import 'package:vpn_mastery/platform/desktop_tun_engine.dart';
+import 'package:vpn_mastery/platform/libbox_bridge.dart';
 import 'package:vpn_mastery/features/settings/connection_settings_page.dart';
+import 'package:vpn_mastery/features/settings/core_inventory_page.dart';
 import 'package:vpn_mastery/features/settings/diagnostics_page.dart';
 import 'package:vpn_mastery/features/settings/display_settings_page.dart';
 import 'package:vpn_mastery/features/settings/settings_page.dart';
@@ -32,6 +35,7 @@ import 'package:vpn_mastery/models/session_record.dart';
 import 'package:vpn_mastery/models/subscription.dart';
 import 'package:vpn_mastery/models/traffic_tick.dart';
 import 'package:vpn_mastery/services/app_state.dart';
+import 'package:vpn_mastery/services/core_info.dart';
 import 'package:vpn_mastery/theme/app_theme.dart';
 import 'package:vpn_mastery/theme/app_palette.dart';
 
@@ -91,6 +95,50 @@ Profile _profile(
   );
 }
 
+/// Samples for PREVIEW_SCREEN=cores: one healthy, one drifted, one missing.
+const previewCores = <CoreInfo>[
+  CoreInfo(
+    id: 'singbox',
+    label: 'sing-box',
+    lib: 'libbox.so',
+    present: true,
+    declared: 'sing-box v1.14.4 (Thujia XHTTP)',
+    bundled: 'v1.14.4',
+  ),
+  CoreInfo(
+    id: 'xray',
+    label: 'Xray',
+    lib: 'libgojni.so',
+    present: true,
+    declared: 'v26.11.9',
+    bundled: 'v26.11.9',
+  ),
+  CoreInfo(
+    id: 'mihomo',
+    label: 'Mihomo',
+    lib: 'libmihomo.so',
+    present: true,
+    declared: 'v1.19.34',
+    bundled: 'v1.19.31',
+  ),
+  CoreInfo(
+    id: 'mieru',
+    label: 'Mieru',
+    lib: 'libmieru.so',
+    present: true,
+    declared: 'v3.39.0',
+    bundled: 'v3.36.1',
+  ),
+  CoreInfo(
+    id: 'openflux',
+    label: 'OpenFlux',
+    lib: 'openflux.exe',
+    present: false,
+    declared: 'v0.17.1 (f492a1a3)',
+    bundled: '',
+  ),
+];
+
 AppState seedState() {
   final profiles = <Profile>[
     _profile('🇳🇱 NL · Amsterdam-01', ProxyProtocol.vless, 42, 'grpc'),
@@ -119,7 +167,10 @@ AppState seedState() {
     ),
   );
 
-  final state = AppState();
+  // The harness fakes an Android target so the phone shell renders; that also
+  // makes createVpnEngine() pick the method-channel engine, which has no
+  // host here. Pin the desktop engine so bridge-backed panels still load.
+  final state = AppState(bridge: LibboxBridge(engine: DesktopTunEngine()));
   state.ready = true;
   state.subscriptions = [sub];
   state.activeSubscriptionId = sub.id;
@@ -216,6 +267,7 @@ class PreviewApp extends StatelessWidget {
       'display' => const DisplaySettingsPage(),
       'connection' => const ConnectionSettingsPage(),
       'diag' => const DiagnosticsPage(),
+      'cores' => const CoreInventoryPage(cores: previewCores),
       'subscriptions' => const SubscriptionsPage(),
       _ => const HomePage(),
     };

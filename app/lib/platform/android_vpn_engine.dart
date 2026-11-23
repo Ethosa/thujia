@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:vpn_mastery/platform/vpn_engine.dart';
 import 'package:vpn_mastery/platform/vpn_types.dart';
+import 'package:vpn_mastery/services/core_info.dart';
 import 'package:vpn_mastery/utils/diag_log_tail.dart';
 import 'package:vpn_mastery/services/ping_service.dart';
 import 'package:vpn_mastery/services/local_proxy_auth.dart';
@@ -361,6 +362,16 @@ class AndroidVpnEngine implements VpnEngine {
       'tag': tag,
       'level': level,
     });
+  }
+
+  @override
+  Future<List<CoreInfo>> coresInfo() async {
+    try {
+      final raw = await _methods.invokeMethod<List<dynamic>>('coresInfo');
+      return CoreInfo.fromList(raw);
+    } catch (_) {
+      return const [];
+    }
   }
 
   @override

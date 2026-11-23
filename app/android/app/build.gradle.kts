@@ -1,4 +1,5 @@
 import java.util.Properties
+import java.util.zip.ZipFile
 import org.gradle.api.GradleException
 
 plugins {
@@ -34,6 +35,54 @@ val thujiaAbiExcludes = knownAbis
     .filter { it !in thujiaAbis }
     .map { "**/$it/**" }
 logger.lifecycle("Thujia ABIs: ${thujiaAbis.joinToString()}")
+
+// The prebuilt AARs are not architecture-complete: libbox.aar contains only
+// arm64-v8a, so a `-PthujiaAbis=armeabi-v7a` build produced an APK with no
+// sing-box at all and every sing-box node failed at connect time. Fail the
+// configuration instead of shipping a half-dead core set.
+val aarLibAbis = mapOf(
+    "singbox" to file("libs/libbox.aar"),
+    "xray" to file("libs/libXray-jni.aar"),
+)
+aarLibAbis.forEach { (core, aar) ->
+    if (!aar.exists()) throw GradleException("Thujia: missing ${aar.path} (core: $core)")
+    val abis = runCatching {
+        ZipFile(aar).use { zip ->
+            zip.entries().asSequence().map { it.name }.toList()
+        }
+    }.getOrElse { throw GradleException("Thujia: cannot read ${aar.path}: ${it.message}") }
+    val supportedAbis = abis
+        .filter { it.startsWith("jni/") }
+        .map { it.split("/")[1] }
+        .distinct()
+    val missing = thujiaAbis.filter { abi -> abis.none { it.startsWith("jni/$abi/") } }
+    if (missing.isNotEmpty()) {
+        throw GradleException(
+            "Thujia: ${aar.name} has no $core binaries for ${missing.joinToString()}. " +
+                "Supported ABIs: ${supportedAbis.joinToString()}. " +
+                "Build with -PthujiaAbis=arm64-v8a.",
+        )
+    }
+}
+val sidecarCores = mapOf(
+    "mieru" to "libmieru.so",
+    "qwdtt" to "libqwdtt.so",
+    "csqtt" to "libcsqtt.so",
+    "openflux" to "libopenflux.so",
+    "mihomo" to "libmihomo.so",
+    "trusttunnel" to "libtrusttunnel_android.so",
+)
+thujiaAbis.forEach { abi ->
+    val absent = sidecarCores.filter { (_, lib) ->
+        !file("src/main/jniLibs/$abi/$lib").exists()
+    }.keys
+    if (absent.isNotEmpty()) {
+        logger.warn(
+            "Thujia: ABI $abi ships without ${absent.joinToString()} — " +
+                "those cores will report as unavailable on this ABI.",
+        )
+    }
+}
 
 val keystoreProperties = Properties()
 val keystorePropertiesFile = rootProject.file("key.properties")

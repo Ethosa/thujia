@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:vpn_mastery/platform/vpn_engine.dart';
 import 'package:vpn_mastery/platform/vpn_engine_factory.dart';
 import 'package:vpn_mastery/platform/vpn_types.dart';
+import 'package:vpn_mastery/services/core_info.dart';
 import 'package:vpn_mastery/services/through_probe_result.dart';
 
 export 'package:vpn_mastery/platform/vpn_types.dart';
@@ -163,6 +164,8 @@ class LibboxBridge {
   }
 
   Future<TrafficSnapshot> trafficSnapshot() => _engine.trafficSnapshot();
+
+  Future<List<CoreInfo>> coresInfo() => _engine.coresInfo();
 
   Future<void> setDiagLogSettings({
     required bool enabled,

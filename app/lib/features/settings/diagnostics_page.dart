@@ -1,13 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'dart:async';
 import 'package:vpn_mastery/l10n/app_strings.dart';
 import 'package:vpn_mastery/platform/host.dart';
 import 'package:vpn_mastery/platform/windows_host.dart';
 import 'package:vpn_mastery/services/app_state.dart';
+import 'package:vpn_mastery/services/core_info.dart';
 import 'package:vpn_mastery/widgets/desktop_narrow.dart';
 import 'package:vpn_mastery/widgets/desktop_scroll.dart';
 import 'package:vpn_mastery/widgets/log_view.dart';
 import 'package:vpn_mastery/widgets/settings_group.dart';
+import 'package:vpn_mastery/features/settings/core_inventory_page.dart';
 import 'package:vpn_mastery/features/settings/tech_vpn_settings_page.dart';
 import 'package:vpn_mastery/widgets/ui_feedback.dart';
 
@@ -25,11 +28,38 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
   List<String> _lines = const [];
   var _hiddenLines = 0;
   var _loading = true;
+  List<CoreInfo> _cores = const [];
 
   @override
   void initState() {
     super.initState();
-    _reload();
+    // Both lookups need a mounted element: doing them from initState tripped
+    // "dependOnInheritedWidgetOfExactType called before initState completed"
+    // on debug builds and left the page spinning.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(_loadCores());
+      unawaited(_reload());
+    });
+  }
+
+  /// "10 движков · 2 не совпадают" — the caption for the inventory tile.
+  String _coresSummary(AppStrings t) {
+    final missing = _cores.where((c) => !c.present).length;
+    final drifted = _cores.where((c) => c.versionDrift).length;
+    final parts = <String>[t.diagCoresCount(_cores.length)];
+    if (missing > 0) parts.add(t.diagCoresMissing(missing));
+    if (drifted > 0) parts.add(t.diagCoresDrifted(drifted));
+    return parts.join(' · ');
+  }
+
+  Future<void> _loadCores() async {
+    final bridge = AppStateScope.read(context).bridge;
+    final cores = await bridge
+        .coresInfo()
+        .timeout(_bridgeTimeout, onTimeout: () => const <CoreInfo>[]);
+    if (!mounted || cores.isEmpty) return;
+    setState(() => _cores = cores);
   }
 
   void _applyLog(String text) {
@@ -49,11 +79,14 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
   static const _bridgeTimeout = Duration(seconds: 8);
 
   Future<void> _reload() async {
+    if (!mounted) return;
+    // read(), not of(): the page drives its own rebuilds through setState.
+    final state = AppStateScope.read(context);
+    final t = state.t;
     setState(() {
       _loading = true;
     });
     try {
-      final state = AppStateScope.of(context);
       await state
           .dumpDiagSnapshot(reason: 'diagnostics_refresh')
           .timeout(_bridgeTimeout, onTimeout: () {});
@@ -67,7 +100,6 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
       });
     } catch (e) {
       if (!mounted) return;
-      final t = AppStateScope.of(context).t;
       setState(() {
         _log = '';
         _lines = const [];
@@ -84,7 +116,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
   }
 
   Future<void> _copy(AppStrings t) async {
-    final state = AppStateScope.of(context);
+    final state = AppStateScope.read(context);
     await state
         .dumpDiagSnapshot(reason: 'diagnostics_copy')
         .timeout(_bridgeTimeout, onTimeout: () {});
@@ -241,6 +273,18 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                   ),
                 ),
               ),
+              if (_cores.isNotEmpty)
+                ListTile(
+                  dense: true,
+                  title: Text(t.diagCores),
+                  subtitle: Text(_coresSummary(t)),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => CoreInventoryPage(cores: _cores),
+                    ),
+                  ),
+                ),
               ],
             ),
           ),

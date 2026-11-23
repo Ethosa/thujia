@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:vpn_mastery/features/subscriptions/local_subscription_page.dart';
 import 'package:vpn_mastery/features/subscriptions/qr_scan_page.dart';
 import 'package:vpn_mastery/features/subscriptions/share_subscription_sheet.dart';
+import 'package:vpn_mastery/l10n/app_strings.dart';
 import 'package:vpn_mastery/models/subscription.dart';
 import 'package:vpn_mastery/platform/host.dart';
 import 'package:vpn_mastery/services/app_state.dart';
@@ -33,6 +34,14 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
     _url.dispose();
     _name.dispose();
     super.dispose();
+  }
+
+  /// "Update all" used to fail silently; now the count is reported once.
+  Future<void> _updateAll(AppStrings t) async {
+    final state = AppStateScope.read(context);
+    final failed = await state.refreshAllSubscriptions();
+    if (!mounted || failed == 0) return;
+    showAppSnack(context, t.subsUpdateFailed(failed));
   }
 
   Future<void> _add(AppState state) async {
@@ -216,7 +225,7 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
                     tooltip: t.updateAll,
                     onPressed: state.busy
                         ? null
-                        : () => state.refreshAllSubscriptions(),
+                        : () => _updateAll(t),
                     icon: const Icon(Icons.sync_rounded),
                   ),
               ],
@@ -277,9 +286,7 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
                   if (state.subscriptions.isNotEmpty)
                     IconButton(
                       tooltip: t.updateAll,
-                      onPressed: state.busy
-                          ? null
-                          : () => state.refreshAllSubscriptions(),
+                      onPressed: state.busy ? null : () => _updateAll(t),
                       icon: const Icon(Icons.sync_rounded),
                     ),
                 ],

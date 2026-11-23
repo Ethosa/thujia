@@ -3629,12 +3629,28 @@ class AppState extends ChangeNotifier {
     await refreshSubscription(id);
   }
 
-  Future<void> refreshAllSubscriptions() async {
-    for (final s in List.of(subscriptions)) {
+  /// Refreshes every remote subscription and returns how many failed.
+  ///
+  /// The old version swallowed each error, so "обновить все" with no network
+  /// looked like it had simply done nothing.
+  Future<int> refreshAllSubscriptions() async {
+    var failed = 0;
+    for (final sub in List.of(subscriptions)) {
+      if (sub.isLocal) continue;
       try {
-        await refreshSubscription(s.id);
-      } catch (_) {}
+        await refreshSubscription(sub.id);
+      } catch (e) {
+        failed++;
+        unawaited(
+          _bridge.appendDiagLog(
+            tag: 'subs',
+            level: 'W',
+            message: 'update all failed for ${sub.id}: $e',
+          ),
+        );
+      }
     }
+    return failed;
   }
 
   Future<void> removeSubscription(String id) async {

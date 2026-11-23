@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:vpn_mastery/platform/vpn_types.dart';
+import 'package:vpn_mastery/services/core_info.dart';
 import 'package:vpn_mastery/services/through_probe_result.dart';
 
 /// Platform tunnel owner. Android = VpnService; Windows = sing-box + Wintun.
@@ -102,6 +103,10 @@ abstract class VpnEngine {
   });
 
   Future<TrafficSnapshot> trafficSnapshot();
+
+  /// Bundled engines + their real binary versions. Empty when the platform
+  /// has no such inventory (desktop resolves versions from disk instead).
+  Future<List<CoreInfo>> coresInfo() async => const [];
 
   /// Native writers respect this; engines without a shared journal ignore it.
   Future<void> setDiagLogSettings({

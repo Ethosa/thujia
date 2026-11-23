@@ -36,6 +36,9 @@ class AppStrings {
       isRu ? 'Вставьте ссылку подписки' : 'Paste a subscription URL';
   String get add => isRu ? 'Добавить' : 'Add';
   String get update => isRu ? 'Обновить' : 'Refresh';
+  String subsUpdateFailed(int n) => isRu
+      ? (n == 1 ? 'Не удалось обновить 1 подписку' : 'Не удалось обновить $n подписок')
+      : (n == 1 ? 'Could not update 1 subscription' : 'Could not update $n subscriptions');
   String get updateAll => isRu ? 'Обновить все' : 'Refresh all';
   String get delete => isRu ? 'Удалить' : 'Delete';
   String get rename => isRu ? 'Переименовать' : 'Rename';
@@ -471,6 +474,19 @@ class AppStrings {
   String get diagLogStateOff => isRu ? 'Журнал выключен' : 'Journal off';
   String diagLogStateOn(String level) =>
       isRu ? 'Уровень: $level' : 'Level: $level';
+  String diagCoresCount(int n) =>
+      isRu ? '$n движков' : '$n engines';
+  String diagCoresMissing(int n) =>
+      isRu ? '$n не найдено в сборке' : '$n missing from this build';
+  String diagCoresDrifted(int n) =>
+      isRu ? '$n версий не совпадает' : '$n versions differ';
+  String get diagCores => isRu ? 'Ядра' : 'Engines';
+  String get diagCoreMismatch => isRu ? 'НЕ СОВПАДАЕТ' : 'MISMATCH';
+  String get diagCoreNoVersion => isRu ? 'версия неизвестна' : 'version unknown';
+  String diagCoreDeclared(String v) =>
+      isRu ? 'в сборке заявлено $v' : 'build declares $v';
+  String diagCoreMissing(String lib) =>
+      isRu ? 'нет файла $lib в этой сборке' : '$lib missing from this build';
   String get diagCoreLogs => isRu
       ? 'Логи ядра (уровень каждого движка)'
       : 'Core logs (per-engine level)';
