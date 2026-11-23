@@ -4,6 +4,7 @@ import 'package:vpn_mastery/features/desktop/desktop_nav.dart';
 import 'package:vpn_mastery/features/settings/diagnostics_page.dart';
 import 'package:vpn_mastery/models/profile.dart';
 import 'package:vpn_mastery/services/app_state.dart';
+import 'package:vpn_mastery/theme/app_theme.dart';
 import 'package:vpn_mastery/theme/status_colors.dart';
 import 'package:vpn_mastery/utils/display_labels.dart';
 import 'package:vpn_mastery/widgets/country_flag_icon.dart';
@@ -58,7 +59,7 @@ class DesktopStatusBar extends StatelessWidget {
             connected ||
             connecting ||
             state.vpnStatus == VpnUiStatus.error);
-    final iconSize = desktopIconSize(context, 20);
+    final iconSize = desktopIconSize(context, 15);
 
     return Material(
       color: scheme.surfaceContainerLow,
@@ -69,7 +70,7 @@ class DesktopStatusBar extends StatelessWidget {
           ),
         ),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 6, 12, 6),
+          padding: const EdgeInsets.fromLTRB(12, 2, 8, 2),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
@@ -85,14 +86,15 @@ class DesktopStatusBar extends StatelessWidget {
                     ),
                     const SizedBox(width: 8),
                     AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 220),
+                      duration: const Duration(milliseconds: 150),
                       child: Text(
-                        label,
+                        label.toUpperCase(),
                         key: ValueKey(label),
-                        style: theme.textTheme.labelLarge?.copyWith(
-                          fontWeight: FontWeight.w700,
-                          height: 1,
-                          leadingDistribution: TextLeadingDistribution.even,
+                        style: AppType.mono(
+                          size: 10,
+                          weight: FontWeight.w700,
+                          color: color,
+                          letterSpacing: 0.9,
                         ),
                       ),
                     ),
@@ -214,6 +216,7 @@ class DesktopStatusBar extends StatelessWidget {
               if (!state.smartConnect) ...[
                 const SizedBox(width: 8),
                 FilledButton.tonalIcon(
+                  style: _barButtonStyle,
                   onPressed: state.canPingNow
                       ? () => state.pingServers(interactive: true)
                       : null,
@@ -234,6 +237,7 @@ class DesktopStatusBar extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
                 FilledButton.icon(
+                  style: _barButtonStyle,
                   onPressed: !enabled || profile == null
                       ? null
                       : () async {
@@ -257,6 +261,17 @@ class DesktopStatusBar extends StatelessWidget {
   }
 }
 
+/// Status-bar buttons are shorter than a normal desktop button: this strip is
+/// 32 px tall, not 40.
+final ButtonStyle _barButtonStyle = ButtonStyle(
+  visualDensity: VisualDensity.compact,
+  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+  minimumSize: const WidgetStatePropertyAll(Size(0, 24)),
+  padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 10)),
+  textStyle: const WidgetStatePropertyAll(TextStyle(fontSize: 11.5)),
+  iconSize: const WidgetStatePropertyAll(14),
+);
+
 class _BarIcon extends StatelessWidget {
   const _BarIcon({
     required this.tooltip,
@@ -279,6 +294,10 @@ class _BarIcon extends StatelessWidget {
     return IconButton(
       tooltip: tooltip,
       visualDensity: VisualDensity.compact,
+      style: const ButtonStyle(
+        minimumSize: WidgetStatePropertyAll(Size(24, 24)),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
       isSelected: selected,
       onPressed: onPressed,
       icon: Icon(icon, size: size),

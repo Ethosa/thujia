@@ -141,7 +141,7 @@ class _DesktopLogPaneState extends State<DesktopLogPane> {
         Material(
           color: scheme.surfaceContainerLow,
           child: SizedBox(
-            height: 36,
+            height: 26,
             child: Row(
               children: [
                 Expanded(

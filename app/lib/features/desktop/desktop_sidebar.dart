@@ -36,7 +36,7 @@ class DesktopSidebar extends StatelessWidget {
           width: kDesktopSidebarWidth * scale,
           child: Column(
             children: [
-              const SizedBox(height: 8),
+              const SizedBox(height: 6),
               _Item(
                 selected: index == 0,
                 icon: Icons.dns_outlined,
@@ -106,7 +106,7 @@ class _ItemState extends State<_Item> {
         : Colors.transparent;
     final fg = selected ? scheme.primary : scheme.onSurfaceVariant;
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
       child: Tooltip(
         message: widget.label,
         waitDuration: const Duration(milliseconds: 400),
@@ -122,19 +122,19 @@ class _ItemState extends State<_Item> {
               curve: Curves.easeOutCubic,
               decoration: BoxDecoration(
                 color: bg,
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(6),
               ),
               child: Material(
                 color: Colors.transparent,
                 child: InkWell(
                   onTap: widget.onTap,
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(6),
                   child: SizedBox(
-                    height: 44,
+                    height: 34,
                     child: Center(
                       child: Icon(
                         selected ? widget.selectedIcon : widget.icon,
-                        size: desktopIconSize(context, 24),
+                        size: desktopIconSize(context, 18),
                         color: fg,
                       ),
                     ),

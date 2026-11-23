@@ -74,7 +74,7 @@ class _DashboardBodyState extends State<_DashboardBody>
     super.initState();
     _enter = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 780),
+      duration: const Duration(milliseconds: 240),
     );
     _clock = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted) return;
@@ -471,7 +471,7 @@ class _ThinMeter extends StatelessWidget {
     final track = Theme.of(context).colorScheme.outlineVariant;
     return TweenAnimationBuilder<double>(
       tween: Tween(begin: 0, end: fill.clamp(0.0, 1.0)),
-      duration: reduce ? Duration.zero : const Duration(milliseconds: 420),
+      duration: reduce ? Duration.zero : const Duration(milliseconds: 180),
       curve: Curves.easeOutCubic,
       builder: (context, value, _) {
         // Container + alignment gives the fill loose constraints, so the
@@ -651,7 +651,7 @@ class _PingCard extends StatelessWidget {
                       ? () => state.pingServers(interactive: true)
                       : null,
                   child: AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 220),
+                    duration: const Duration(milliseconds: 150),
                     child: state.pinging
                         ? SizedBox(
                             key: const ValueKey('busy'),
@@ -691,7 +691,7 @@ class _PingCard extends StatelessWidget {
                 ),
               ),
             AnimatedSize(
-              duration: const Duration(milliseconds: 360),
+              duration: const Duration(milliseconds: 180),
               curve: Curves.easeOutCubic,
               child: hist.isEmpty && !state.pinging
                   ? SizedBox(
@@ -838,7 +838,7 @@ class _HistoryCard extends StatelessWidget {
               ),
             ),
             AnimatedSwitcher(
-              duration: const Duration(milliseconds: 320),
+              duration: const Duration(milliseconds: 160),
               child: rows.isEmpty
                   ? Padding(
                       key: const ValueKey('empty'),

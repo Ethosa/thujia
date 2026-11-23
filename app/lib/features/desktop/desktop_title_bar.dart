@@ -1,10 +1,13 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:vpn_mastery/platform/host.dart';
 import 'package:vpn_mastery/platform/windows_host.dart';
 import 'package:vpn_mastery/services/app_state.dart';
+import 'package:vpn_mastery/theme/app_theme.dart';
+import 'package:vpn_mastery/features/desktop/desktop_nav.dart';
 import 'package:vpn_mastery/widgets/desktop_narrow.dart';
 
 class DesktopTitleBar extends StatelessWidget {
@@ -57,6 +60,11 @@ class DesktopTitleBar extends StatelessWidget {
                   ),
                 ),
               ),
+              // Command palette affordance: clickable, with the shortcut hint.
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: _PaletteButton(tooltip: t.commandPaletteOpen),
+              ),
               if (isWindowsHost)
                 ValueListenableBuilder<bool>(
                   valueListenable: WindowsHost.maximized,
@@ -88,6 +96,66 @@ class DesktopTitleBar extends StatelessWidget {
                   },
                 ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PaletteButton extends StatefulWidget {
+  const _PaletteButton({required this.tooltip});
+
+  final String tooltip;
+
+  @override
+  State<_PaletteButton> createState() => _PaletteButtonState();
+}
+
+class _PaletteButtonState extends State<_PaletteButton> {
+  var _over = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final mac = defaultTargetPlatform == TargetPlatform.macOS;
+    return MouseRegion(
+      onEnter: (_) => setState(() => _over = true),
+      onExit: (_) => setState(() => _over = false),
+      child: Tooltip(
+        message: widget.tooltip,
+        waitDuration: const Duration(milliseconds: 400),
+        child: GestureDetector(
+          onTap: DesktopNavDispatch.openPalette,
+          child: Container(
+            height: 22,
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            decoration: BoxDecoration(
+              color: _over
+                  ? scheme.onSurface.withValues(alpha: 0.07)
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(5),
+              border: Border.all(color: scheme.outlineVariant),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.search_rounded,
+                  size: 12,
+                  color: scheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: 5),
+                Text(
+                  mac ? '⌘K' : 'Ctrl K',
+                  style: AppType.mono(
+                    size: 9.5,
+                    weight: FontWeight.w600,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

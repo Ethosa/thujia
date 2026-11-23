@@ -145,16 +145,17 @@ class _SmartToolbar extends StatelessWidget {
     final name = DisplayLabels.subscription(subscription.name, t);
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
       child: SizedBox(
-        height: 36,
+        height: 28,
         child: Row(
           children: [
             if (state.subscriptions.length == 1)
               Text(
                 name,
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w600,
+                  fontSize: 13,
                   height: 1,
                   leadingDistribution: TextLeadingDistribution.even,
                 ),
@@ -205,7 +206,7 @@ class _SmartToolbar extends StatelessWidget {
               visualDensity: VisualDensity.compact,
               onPressed: () =>
                   showShareSubscriptionSheet(context, subscription),
-              icon: const Icon(Icons.qr_code_2_rounded, size: 20),
+              icon: const Icon(Icons.qr_code_2_rounded, size: 16),
             ),
           ],
         ),
@@ -237,17 +238,18 @@ class _Toolbar extends StatelessWidget {
     final name = DisplayLabels.subscription(subscription.name, t);
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
       child: SizedBox(
-        height: 36,
+        height: 28,
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             if (state.subscriptions.length == 1)
               Text(
                 name,
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w600,
+                  fontSize: 13,
                   height: 1,
                   leadingDistribution: TextLeadingDistribution.even,
                 ),
@@ -292,13 +294,14 @@ class _Toolbar extends StatelessWidget {
                   chevron: true,
                 ),
               ),
-            const SizedBox(width: 12),
+            const SizedBox(width: 10),
             Text(
-              t.nodesHeader(shown),
-              style: theme.textTheme.bodySmall?.copyWith(
+              t.nodesHeader(shown).toUpperCase(),
+              style: AppType.mono(
+                size: 9.5,
+                weight: FontWeight.w700,
                 color: scheme.onSurfaceVariant,
-                height: 1,
-                leadingDistribution: TextLeadingDistribution.even,
+                letterSpacing: 0.9,
               ),
             ),
             const Spacer(),
@@ -308,8 +311,8 @@ class _Toolbar extends StatelessWidget {
                 child: Text(t.clearFilters),
               ),
             SizedBox(
-              width: 240,
-              height: 36,
+              width: 216,
+              height: 28,
               child: TextField(
                 controller: search,
                 onChanged: (_) => onSearch(),
@@ -323,8 +326,8 @@ class _Toolbar extends StatelessWidget {
                   hintText: t.searchServers,
                   prefixIcon: const Icon(Icons.search_rounded, size: 18),
                   prefixIconConstraints: const BoxConstraints(
-                    minWidth: 36,
-                    minHeight: 32,
+                    minWidth: 30,
+                    minHeight: 26,
                   ),
                   suffixIcon: search.text.isEmpty
                       ? null
@@ -349,15 +352,15 @@ class _Toolbar extends StatelessWidget {
               isSelected: state.hidePersonalInfo,
               onPressed: () =>
                   state.setHidePersonalInfo(!state.hidePersonalInfo),
-              icon: const Icon(Icons.blur_off_rounded, size: 20),
-              selectedIcon: const Icon(Icons.blur_on_rounded, size: 20),
+              icon: const Icon(Icons.blur_off_rounded, size: 16),
+              selectedIcon: const Icon(Icons.blur_on_rounded, size: 16),
             ),
             IconButton(
               tooltip: t.shareSubscription,
               visualDensity: VisualDensity.compact,
               onPressed: () =>
                   showShareSubscriptionSheet(context, subscription),
-              icon: const Icon(Icons.qr_code_2_rounded, size: 20),
+              icon: const Icon(Icons.qr_code_2_rounded, size: 16),
             ),
           ],
         ),
@@ -728,7 +731,7 @@ class _ServerTableState extends State<_ServerTable> {
                   controller: _scroll,
                   padding: EdgeInsets.zero,
                   itemCount: rows.length,
-                  itemExtent: 34 * desktopUiScaleOf(context),
+                  itemExtent: 30 * desktopUiScaleOf(context),
                   itemBuilder: (_, i) {
                     final p = rows[i];
                     return _DataRow(
@@ -752,7 +755,7 @@ class _ServerTableState extends State<_ServerTable> {
     }
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: scheme.surface,
@@ -841,7 +844,7 @@ class _HeaderRow extends StatelessWidget {
         border: Border(bottom: BorderSide(color: rule)),
       ),
       child: SizedBox(
-        height: 28,
+        height: 24,
         width: double.infinity,
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -917,7 +920,7 @@ class _TableCell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final body = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 8),
       child: Align(alignment: alignment, child: child),
     );
     if (last) return Expanded(child: body);
@@ -1020,7 +1023,13 @@ class _DataRow extends StatelessWidget {
               showNodeActions(context, state: state, profile: profile),
           child: DecoratedBox(
             decoration: BoxDecoration(
-              border: Border(bottom: BorderSide(color: rule)),
+              border: Border(
+                left: BorderSide(
+                  width: 2,
+                  color: selected ? scheme.primary : Colors.transparent,
+                ),
+                bottom: BorderSide(color: rule),
+              ),
             ),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1083,8 +1092,8 @@ class _DataRow extends StatelessWidget {
       case 'name':
         return Row(
           children: [
-            CountryFlagIcon(iso: profile.countryCode, size: 18, radius: 4),
-            const SizedBox(width: 8),
+            CountryFlagIcon(iso: profile.countryCode, size: 14, radius: 3),
+            const SizedBox(width: 6),
             Expanded(
               child: SensitiveBlur(
                 enabled: blurTitle,
@@ -1093,7 +1102,7 @@ class _DataRow extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 12.5,
+                    fontSize: 12,
                     fontWeight: FontWeight.w500,
                     color: blocked ? scheme.statusMuted : null,
                   ),

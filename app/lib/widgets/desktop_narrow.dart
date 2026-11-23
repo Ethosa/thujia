@@ -6,9 +6,9 @@ import 'package:vpn_mastery/widgets/desktop_scroll.dart';
 
 const kDesktopFormWidth = 760.0;
 const kDesktopSettingsMaxWidth = 1080.0;
-const kDesktopTitleBarHeight = 40.0;
-const kDesktopCaptionButtonsWidth = 138.0;
-const kDesktopSidebarWidth = 64.0;
+const kDesktopTitleBarHeight = 32.0;
+const kDesktopCaptionButtonsWidth = 132.0;
+const kDesktopSidebarWidth = 48.0;
 
 /// Left-aligned form column on desktop so import fields don't span 1400px.
 class DesktopNarrowBody extends StatelessWidget {

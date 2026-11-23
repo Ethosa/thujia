@@ -288,6 +288,8 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
           SettingsGroup(
             title: t.addSubscription,
             icon: Icons.add_link_rounded,
+            // No rules between the URL field, the name field and the buttons.
+            divider: false,
             children: [
               if (isDesktopHost)
                 Padding(

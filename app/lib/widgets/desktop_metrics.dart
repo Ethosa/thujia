@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:vpn_mastery/platform/host.dart';
 
 const kDesktopUiScalePercents = [100, 125, 150];
-const kDefaultDesktopUiScalePercent = 125;
+// 100 % by default: the system already scales by DPI, and 125 % on top of a
+// 150 % display made every label read as oversized. 125/150 stay opt-in.
+const kDefaultDesktopUiScalePercent = 100;
 
 int clampDesktopUiScalePercent(int? raw) {
   if (raw == 100 || raw == 125 || raw == 150) return raw!;

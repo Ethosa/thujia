@@ -8,8 +8,12 @@ param(
     [string]$Screen = "home",
     [string]$Theme = "dark",
     [string]$Shell = "mobile",
+    [string]$Palette = "indigo",
+    [string]$OpenPalette = "0",
     [int]$Width = 400,
     [int]$Height = 900,
+    # Crop the magenta-ringed phone frame out of the window (mobile preview).
+    [switch]$Phone,
     [Parameter(Mandatory = $true)][string]$Out
 )
 
@@ -34,12 +38,57 @@ public class Win {
 
 Add-Type -AssemblyName System.Drawing
 
+# The preview paints a magenta ring around the phone viewport; crop to the
+# bounding box of everything that is not magenta.
+function Get-PhoneFrame([System.Drawing.Image]$src) {
+    $w = $src.Width; $h = $src.Height
+    $bmp = New-Object System.Drawing.Bitmap $w, $h
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.DrawImage($src, 0, 0, $w, $h)
+    $g.Dispose()
+    $data = $bmp.LockBits(
+        (New-Object System.Drawing.Rectangle 0, 0, $w, $h),
+        [System.Drawing.Imaging.ImageLockMode]::ReadOnly,
+        [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    $bytes = New-Object byte[] ($data.Stride * $h)
+    [System.Runtime.InteropServices.Marshal]::Copy($data.Scan0, $bytes, 0, $bytes.Length)
+    $bmp.UnlockBits($data)
+    $bmp.Dispose()
+
+    $minX = $w; $minY = $h; $maxX = -1; $maxY = -1
+    for ($y = 0; $y -lt $h; $y++) {
+        $row = $y * $data.Stride
+        for ($x = 0; $x -lt $w; $x++) {
+            $i = $row + $x * 4
+            $isMarker = ($bytes[$i] -eq 255) -and ($bytes[$i + 1] -eq 0) -and ($bytes[$i + 2] -eq 255)
+            if ($isMarker) { continue }
+            if ($x -lt $minX) { $minX = $x }
+            if ($x -gt $maxX) { $maxX = $x }
+            if ($y -lt $minY) { $minY = $y }
+            if ($y -gt $maxY) { $maxY = $y }
+        }
+    }
+    if ($maxX -lt 0) { return $src }
+    $cropW = $maxX - $minX + 1
+    $cropH = $maxY - $minY + 1
+    $crop = New-Object System.Drawing.Bitmap $cropW, $cropH
+    $cg = [System.Drawing.Graphics]::FromImage($crop)
+    $cg.DrawImage($src, (New-Object System.Drawing.Rectangle 0, 0, $cropW, $cropH),
+        (New-Object System.Drawing.Rectangle $minX, $minY, $cropW, $cropH),
+        [System.Drawing.GraphicsUnit]::Pixel)
+    $cg.Dispose()
+    Write-Host "cropped to ${cropW}x${cropH}"
+    return $crop
+}
+
 $exe = Join-Path $PSScriptRoot "..\..\build\windows\x64\runner\Debug\thujia.exe"
 if (-not (Test-Path $exe)) { throw "Build the preview first: flutter build windows --debug -t tool/preview/main.dart" }
 
 $env:PREVIEW_SCREEN = $Screen
 $env:PREVIEW_THEME = $Theme
 $env:PREVIEW_SHELL = $Shell
+$env:PREVIEW_PALETTE = $Palette
+$env:PREVIEW_OPEN_PALETTE = $OpenPalette
 
 $proc = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru
 try {
@@ -72,6 +121,7 @@ try {
     $ok = [Win]::PrintWindow($handle, $memDc, 2)
 
     $image = [System.Drawing.Image]::FromHbitmap($hBmp)
+    if ($Phone) { $image = Get-PhoneFrame $image }
     $dir = Split-Path -Parent $Out
     if ($dir -and -not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
     $image.Save($Out, [System.Drawing.Imaging.ImageFormat]::Png)

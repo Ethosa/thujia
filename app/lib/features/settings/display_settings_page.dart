@@ -26,6 +26,7 @@ class DisplaySettingsPage extends StatelessWidget {
     AppPalette.indigo => t.paletteIndigo,
     AppPalette.ember => t.paletteEmber,
     AppPalette.slate => t.paletteSlate,
+    AppPalette.sand => t.paletteSand,
   };
 
   Widget _countryExample(
@@ -589,12 +590,16 @@ class _PaletteDot extends StatelessWidget {
               ),
             ),
             child: selected
-                ? const Icon(Icons.check_rounded, size: 18, color: Colors.white)
+                ? Icon(
+                    Icons.check_rounded,
+                    size: 18,
+                    color: scheme.onPrimary,
+                  )
                 : palette == AppPalette.system
-                ? const Icon(
+                ? Icon(
                     Icons.wallpaper_rounded,
                     size: 18,
-                    color: Colors.white,
+                    color: scheme.onPrimary,
                   )
                 : null,
           ),

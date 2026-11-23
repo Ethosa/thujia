@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:vpn_mastery/features/dashboard/dashboard_page.dart';
 import 'package:vpn_mastery/features/desktop/desktop_home.dart';
 import 'package:vpn_mastery/features/desktop/desktop_log_pane.dart';
@@ -11,7 +12,9 @@ import 'package:vpn_mastery/l10n/app_strings.dart';
 import 'package:vpn_mastery/features/subscriptions/subscriptions_page.dart';
 import 'package:vpn_mastery/platform/host.dart';
 import 'package:vpn_mastery/services/app_state.dart';
+import 'package:vpn_mastery/theme/app_palette.dart';
 import 'package:vpn_mastery/widgets/app_page_route.dart';
+import 'package:vpn_mastery/widgets/command_palette.dart';
 import 'package:vpn_mastery/widgets/desktop_metrics.dart';
 
 class DesktopShell extends StatefulWidget {
@@ -32,12 +35,14 @@ class _DesktopShellState extends State<DesktopShell> {
     super.initState();
     DesktopNavDispatch.back = _goBack;
     DesktopNavDispatch.forward = _goForward;
+    DesktopNavDispatch.palette = () => _openPalette(context);
   }
 
   @override
   void dispose() {
     DesktopNavDispatch.back = null;
     DesktopNavDispatch.forward = null;
+    DesktopNavDispatch.palette = null;
     super.dispose();
   }
 
@@ -100,6 +105,101 @@ class _DesktopShellState extends State<DesktopShell> {
 
   NavigatorState? _contentNav() => _navKey.currentState;
 
+  /// Ctrl+K (or ⌘K) opens the palette; Esc closes it.
+  void _openPalette(BuildContext context) {
+    final state = AppStateScope.read(context);
+    final t = state.t;
+    final connected = state.vpnStatus == VpnUiStatus.connected;
+    showCommandPalette(
+      context,
+      hint: t.commandPaletteHint,
+      emptyLabel: t.commandPaletteEmpty,
+      commands: [
+        AppCommand(
+          section: t.navigation,
+          label: t.navServers,
+          icon: Icons.dns_rounded,
+          hint: '1',
+          keywords: const ['servers', 'home', 'nоды'],
+          run: () => _selectRail(0),
+        ),
+        AppCommand(
+          section: t.navigation,
+          label: t.navDashboard,
+          icon: Icons.insights_rounded,
+          hint: '2',
+          keywords: const ['dashboard', 'traffic', 'stats'],
+          run: () => _selectRail(1),
+        ),
+        AppCommand(
+          section: t.navigation,
+          label: t.subscriptions,
+          icon: Icons.rss_feed_rounded,
+          hint: '3',
+          keywords: const ['subscriptions', 'subs'],
+          run: () => _selectRail(2),
+        ),
+        AppCommand(
+          section: t.navigation,
+          label: t.settings,
+          icon: Icons.settings_rounded,
+          hint: '4',
+          keywords: const ['settings', 'preferences'],
+          run: () => _selectRail(3),
+        ),
+        AppCommand(
+          section: t.actions,
+          label: connected ? t.disconnect : t.connect,
+          icon: Icons.power_settings_new_rounded,
+          keywords: const ['vpn', 'connect', 'disconnect'],
+          run: () => state.toggleConnection(),
+        ),
+        AppCommand(
+          section: t.actions,
+          label: t.pingNow,
+          icon: Icons.speed_rounded,
+          keywords: const ['ping', 'latency', 'latency test'],
+          run: () => state.pingServers(interactive: true),
+        ),
+        AppCommand(
+          section: t.actions,
+          label: t.updateAll,
+          icon: Icons.refresh_rounded,
+          keywords: const ['refresh', 'update', 'sync'],
+          run: () => state.refreshAllSubscriptions(),
+        ),
+        AppCommand(
+          section: t.appearance,
+          label: t.denseUi,
+          icon: Icons.compress_rounded,
+          hint: state.denseUi ? 'on' : 'off',
+          keywords: const ['compact', 'density', 'dense'],
+          run: () => state.setDenseUi(!state.denseUi),
+        ),
+        AppCommand(
+          section: t.appearance,
+          label: state.appThemeMode == AppThemeMode.light
+              ? t.themeDark
+              : t.themeLight,
+          icon: Icons.brightness_6_rounded,
+          keywords: const ['theme', 'dark', 'light'],
+          run: () => state.setAppThemeMode(
+            state.appThemeMode == AppThemeMode.light
+                ? AppThemeMode.dark
+                : AppThemeMode.light,
+          ),
+        ),
+        AppCommand(
+          section: t.appearance,
+          label: t.paletteSand,
+          icon: Icons.palette_rounded,
+          keywords: const ['palette', 'sand', 'color', 'colors'],
+          run: () => state.setAppPalette(AppPalette.sand),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -108,7 +208,16 @@ class _DesktopShellState extends State<DesktopShell> {
       goBack: _goBack,
       goForward: _goForward,
       contentNavigator: _contentNav,
-      child: Scaffold(
+      child: CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.keyK, control: true): () =>
+              _openPalette(context),
+          const SingleActivator(LogicalKeyboardKey.keyK, meta: true): () =>
+              _openPalette(context),
+        },
+        child: Focus(
+          autofocus: true,
+          child: Scaffold(
         backgroundColor: scheme.surfaceContainerLow,
         body: Column(
           children: [
@@ -158,6 +267,8 @@ class _DesktopShellState extends State<DesktopShell> {
               ),
             ),
           ],
+        ),
+      ),
         ),
       ),
     );

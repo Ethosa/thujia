@@ -537,7 +537,7 @@ class _HomePaneState extends State<_HomePane> {
           Padding(
             padding: EdgeInsets.fromLTRB(16, compact ? 4 : 8, 16, 8),
             child: AnimatedSize(
-              duration: const Duration(milliseconds: 200),
+              duration: const Duration(milliseconds: 140),
               curve: Curves.easeOutCubic,
               alignment: Alignment.centerLeft,
               child: _searchOpen
@@ -1164,7 +1164,7 @@ class _Hero extends StatelessWidget {
     final toggleSize = compact ? 36.0 : 40.0;
 
     return AnimatedContainer(
-      duration: const Duration(milliseconds: 280),
+      duration: const Duration(milliseconds: 160),
       curve: Curves.easeOutCubic,
       width: double.infinity,
       padding: EdgeInsets.fromLTRB(
@@ -1203,7 +1203,7 @@ class _Hero extends StatelessWidget {
                             children: [
                               Expanded(
                                 child: AnimatedSwitcher(
-                                  duration: const Duration(milliseconds: 220),
+                                  duration: const Duration(milliseconds: 150),
                                   // Full-width child keeps the label on the
                                   // left edge; AnimatedSwitcher would centre it.
                                   child: SizedBox(
@@ -1293,7 +1293,7 @@ class _Hero extends StatelessWidget {
                       child: Tooltip(
                         message: buttonTooltip,
                         child: AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 220),
+                          duration: const Duration(milliseconds: 150),
                           child: outlinedDisconnect
                               ? IconButton.filledTonal(
                                   key: const ValueKey('disconnect'),
@@ -1369,7 +1369,7 @@ class _Hero extends StatelessWidget {
             ),
           ],
           AnimatedSize(
-            duration: const Duration(milliseconds: 280),
+            duration: const Duration(milliseconds: 160),
             curve: Curves.easeOutCubic,
             alignment: Alignment.topCenter,
             child: stepsExpanded && trace != null && onToggleSteps != null

@@ -5,17 +5,22 @@
 //   build/windows/x64/runner/Debug/thujia.exe
 //
 // Environment:
-//   PREVIEW_SCREEN  home | dashboard | settings | subscriptions
+//   PREVIEW_SCREEN  home | dashboard | settings | subscriptions | display
 //   PREVIEW_THEME   dark | light
 //   PREVIEW_SHELL   mobile (default, forces Android) | desktop (real shell)
+//   PREVIEW_PALETTE indigo (default) | forest | ocean | ember | slate | sand
+//   PREVIEW_OPEN_PALETTE  1 opens the desktop command palette after start
 
+import 'dart:async';
 import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:vpn_mastery/features/dashboard/dashboard_page.dart';
+import 'package:vpn_mastery/features/desktop/desktop_nav.dart';
 import 'package:vpn_mastery/features/desktop/desktop_shell.dart';
 import 'package:vpn_mastery/features/home/home_page.dart';
+import 'package:vpn_mastery/features/settings/display_settings_page.dart';
 import 'package:vpn_mastery/features/settings/settings_page.dart';
 import 'package:vpn_mastery/features/subscriptions/subscriptions_page.dart';
 import 'package:vpn_mastery/features/subscription/subscription_userinfo.dart';
@@ -28,6 +33,13 @@ import 'package:vpn_mastery/services/app_state.dart';
 import 'package:vpn_mastery/theme/app_theme.dart';
 import 'package:vpn_mastery/theme/app_palette.dart';
 
+/// Marker colour around the phone frame so the capture script can crop it.
+const previewPhoneMarker = Color(0xFFFF00FF);
+
+/// Logical size of the phone viewport used for mobile screenshots.
+const previewPhoneSize = Size(390, 844);
+
+
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   final shell = Platform.environment['PREVIEW_SHELL'] ?? 'mobile';
@@ -37,12 +49,20 @@ void main() {
   }
   final screen = Platform.environment['PREVIEW_SCREEN'] ?? 'home';
   final dark = (Platform.environment['PREVIEW_THEME'] ?? 'dark') != 'light';
+  final palette = AppPalette.values.firstWhere(
+    (p) => p.name == (Platform.environment['PREVIEW_PALETTE'] ?? 'indigo'),
+    orElse: () => AppPalette.indigo,
+  );
+  if (Platform.environment['PREVIEW_OPEN_PALETTE'] == '1') {
+    Timer(const Duration(milliseconds: 1200), DesktopNavDispatch.openPalette);
+  }
   runApp(
     PreviewApp(
       state: seedState(),
       screen: screen,
       dark: dark,
       desktop: shell == 'desktop',
+      palette: palette,
     ),
   );
 }
@@ -162,18 +182,20 @@ class PreviewApp extends StatelessWidget {
     this.screen = 'home',
     this.dark = true,
     this.desktop = false,
+    this.palette = AppPalette.indigo,
   });
 
   final AppState state;
   final String screen;
   final bool dark;
   final bool desktop;
+  final AppPalette palette;
 
   @override
   Widget build(BuildContext context) {
     final theme = dark
-        ? AppTheme.dark(AppPalette.indigo, dense: true)
-        : AppTheme.light(AppPalette.indigo, dense: true);
+        ? AppTheme.dark(palette, dense: true)
+        : AppTheme.light(palette, dense: true);
     if (desktop) {
       return AppStateScope(
         notifier: state,
@@ -189,6 +211,7 @@ class PreviewApp extends StatelessWidget {
     final widget = switch (screen) {
       'dashboard' => const DashboardPage(),
       'settings' => const SettingsPage(),
+      'display' => const DisplaySettingsPage(),
       'subscriptions' => const SubscriptionsPage(),
       _ => const HomePage(),
     };
@@ -199,14 +222,24 @@ class PreviewApp extends StatelessWidget {
         theme: theme,
         darkTheme: theme,
         themeMode: ThemeMode.dark,
-        home: MediaQuery(
-          data: const MediaQueryData(
-            size: Size(390, 844),
-            devicePixelRatio: 1,
-            padding: EdgeInsets.only(top: 24, bottom: 8),
-            textScaler: TextScaler.noScaling,
+        // A real phone viewport inside the desktop window; the magenta ring
+        // lets the capture script crop the frame out automatically.
+        home: ColoredBox(
+          color: previewPhoneMarker,
+          child: Center(
+            child: SizedBox.fromSize(
+              size: previewPhoneSize,
+              child: MediaQuery(
+                data: const MediaQueryData(
+                  size: previewPhoneSize,
+                  devicePixelRatio: 1,
+                  padding: EdgeInsets.only(top: 24, bottom: 8),
+                  textScaler: TextScaler.noScaling,
+                ),
+                child: ClipRect(child: widget),
+              ),
+            ),
           ),
-          child: widget,
         ),
       ),
     );

@@ -497,6 +497,16 @@ class AppStrings {
   String get paletteIndigo => isRu ? 'Индиго' : 'Indigo';
   String get paletteEmber => isRu ? 'Янтарь' : 'Ember';
   String get paletteSlate => isRu ? 'Сланец' : 'Slate';
+  String get paletteSand => isRu ? 'Песок' : 'Sand';
+  String get navigation => isRu ? 'Навигация' : 'Navigation';
+  String get actions => isRu ? 'Действия' : 'Actions';
+  String get commandPalette => isRu ? 'Команды' : 'Commands';
+  String get commandPaletteHint =>
+      isRu ? 'Команда или раздел…' : 'Type a command or section…';
+  String get commandPaletteEmpty =>
+      isRu ? 'Ничего не найдено' : 'No matches';
+  String get commandPaletteOpen =>
+      isRu ? 'Палитра команд' : 'Command palette';
   String get cardOutlines => isRu ? 'Обводка карточек' : 'Card outlines';
   String get cardOutlinesHint =>
       isRu ? 'Рамка только вокруг карточек' : 'Borders around cards only';

@@ -10,11 +10,16 @@ class SettingsGroup extends StatelessWidget {
     this.title,
     this.subtitle,
     this.icon,
+    this.divider = true,
   });
 
   final String? title;
   final String? subtitle;
   final IconData? icon;
+
+  /// Hairlines between children. A form (fields, buttons) reads better
+  /// without rules running under every input.
+  final bool divider;
   final List<Widget> children;
 
   @override
@@ -101,7 +106,7 @@ class SettingsGroup extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 for (var i = 0; i < children.length; i++) ...[
-                  if (i > 0)
+                  if (i > 0 && divider)
                     Divider(
                       height: 1,
                       indent: 12,

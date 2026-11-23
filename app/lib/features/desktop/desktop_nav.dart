@@ -5,8 +5,12 @@ class DesktopNavDispatch {
   static bool Function()? back;
   static bool Function()? forward;
 
+  /// Set by the shell so the title bar and status bar can open the palette.
+  static void Function()? palette;
+
   static bool goBack() => back?.call() ?? false;
   static bool goForward() => forward?.call() ?? false;
+  static void openPalette() => palette?.call();
 }
 
 class DesktopNavScope extends InheritedWidget {

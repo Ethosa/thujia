@@ -84,10 +84,10 @@ abstract final class AppType {
 
 class AppTheme {
   // Linear-ish geometry: small radii, hairline borders, flat surfaces.
-  static const radius = 10.0; // cards / groups
+  static const radius = 8.0; // cards / groups (requested ramp: 4-8 px)
   static const buttonRadius = 6.0; // buttons, fields, chips
   static const fieldRadius = 7.0;
-  static const themeAnim = Duration(milliseconds: 250);
+  static const themeAnim = Duration(milliseconds: 160);
   static const hairlineWidth = 1.0;
 
   static ThemeData light(
@@ -120,7 +120,12 @@ class AppTheme {
 
   /// Linear-style neutral ramp. The brand palette only supplies the accent, so
   /// every theme keeps the same calm chrome.
-  static ColorScheme _neutrals(ColorScheme base, bool dark) {
+  static ColorScheme _neutrals(
+    ColorScheme base,
+    bool dark,
+    AppPalette palette,
+  ) {
+    if (palette.hasCustomNeutrals) return _sand(base, dark);
     if (dark) {
       final accent = base.primary;
       return base.copyWith(
@@ -195,6 +200,82 @@ class AppTheme {
     );
   }
 
+  /// Warm grey ramp: background 18 18 18, panels 20 20 20, borders 30 30 30,
+  /// text E7E7E7, accent A6A092. Muted shadows, hairlines, no tint.
+  static ColorScheme _sand(ColorScheme base, bool dark) {
+    final accent = base.primary;
+    final onAccent =
+        AppPalette.sand.accentForeground(dark) ?? _onAccent(accent);
+    if (dark) {
+      return base.copyWith(
+        surface: const Color(0xFF181818),
+        surfaceDim: const Color(0xFF131313),
+        surfaceBright: const Color(0xFF262626),
+        surfaceContainerLowest: const Color(0xFF141414),
+        surfaceContainerLow: const Color(0xFF202020),
+        surfaceContainer: const Color(0xFF232323),
+        surfaceContainerHigh: const Color(0xFF262626),
+        surfaceContainerHighest: const Color(0xFF2C2C2C),
+        onSurface: const Color(0xFFE7E7E7),
+        onSurfaceVariant: const Color(0xFFA5A49E),
+        outline: const Color(0xFF3C3C3B),
+        outlineVariant: const Color(0xFF303030),
+        inverseSurface: const Color(0xFFE7E7E7),
+        onInverseSurface: const Color(0xFF181818),
+        surfaceTint: Colors.transparent,
+        primary: accent,
+        onPrimary: onAccent,
+        primaryContainer: Color.alphaBlend(
+          accent.withValues(alpha: 0.22),
+          const Color(0xFF232323),
+        ),
+        onPrimaryContainer: const Color(0xFFF2EFE6),
+        secondaryContainer: const Color(0xFF2C2C2C),
+        onSecondaryContainer: const Color(0xFFE7E7E7),
+        tertiaryContainer: const Color(0xFF2C2C2C),
+        onTertiaryContainer: const Color(0xFFE7E7E7),
+        errorContainer: Color.alphaBlend(
+          base.error.withValues(alpha: 0.22),
+          const Color(0xFF232323),
+        ),
+        onErrorContainer: const Color(0xFFFFD9D6),
+      );
+    }
+    return base.copyWith(
+      surface: const Color(0xFFF4F2ED),
+      surfaceDim: const Color(0xFFEAE7E0),
+      surfaceBright: const Color(0xFFFFFFFF),
+      surfaceContainerLowest: const Color(0xFFFFFFFF),
+      surfaceContainerLow: const Color(0xFFFFFFFF),
+      surfaceContainer: const Color(0xFFFBF9F5),
+      surfaceContainerHigh: const Color(0xFFFFFFFF),
+      surfaceContainerHighest: const Color(0xFFEDEAE3),
+      onSurface: const Color(0xFF1C1B17),
+      onSurfaceVariant: const Color(0xFF5E5B52),
+      outline: const Color(0xFFCFCBC0),
+      outlineVariant: const Color(0xFFE2DED4),
+      inverseSurface: const Color(0xFF1C1B17),
+      onInverseSurface: const Color(0xFFF4F2ED),
+      surfaceTint: Colors.transparent,
+      primary: accent,
+      onPrimary: onAccent,
+      primaryContainer: Color.alphaBlend(
+        accent.withValues(alpha: 0.16),
+        const Color(0xFFFFFFFF),
+      ),
+      onPrimaryContainer: const Color(0xFF1C1B17),
+      secondaryContainer: const Color(0xFFEDEAE3),
+      onSecondaryContainer: const Color(0xFF1C1B17),
+      tertiaryContainer: const Color(0xFFEDEAE3),
+      onTertiaryContainer: const Color(0xFF1C1B17),
+      errorContainer: Color.alphaBlend(
+        base.error.withValues(alpha: 0.16),
+        const Color(0xFFFFFFFF),
+      ),
+      onErrorContainer: const Color(0xFF3B0A0A),
+    );
+  }
+
   static Color _onAccent(Color accent) =>
       accent.computeLuminance() > 0.55 ? const Color(0xFF0B0C0E) : Colors.white;
 
@@ -243,14 +324,22 @@ class AppTheme {
     ColorScheme? dynamicScheme,
   ) {
     final bright = brightness == Brightness.dark;
-    final seedScheme = dynamicScheme ??
-        ColorScheme.fromSeed(seedColor: palette.seed, brightness: brightness);
-    final scheme = _neutrals(seedScheme, bright);
+    final seedScheme =
+        dynamicScheme ??
+        ColorScheme.fromSeed(
+          seedColor: palette.seedFor(bright),
+          brightness: brightness,
+        );
+    final scheme = _neutrals(seedScheme, bright, palette);
     final base = ThemeData(
       colorScheme: scheme,
       useMaterial3: true,
       brightness: brightness,
-      fontFamily: null,
+      // Inter where the platform has it, then the next best grotesque. A
+      // missing family falls back to the system font, so this is safe on
+      // Android, where none of them are bundled.
+      fontFamily: 'Inter',
+      fontFamilyFallback: const ['Geist', 'IBM Plex Sans', 'Roboto'],
     );
     final text = _text(bright);
     final hairline = scheme.outlineVariant;

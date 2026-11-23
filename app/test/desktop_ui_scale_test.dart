@@ -4,12 +4,15 @@ import 'package:vpn_mastery/widgets/desktop_metrics.dart';
 
 void main() {
   test('desktop UI scale snaps to 100, 125 or 150', () {
-    expect(clampDesktopUiScalePercent(null), 125);
+    // 100 % is the default: the OS already scales for DPI, and compounding the
+    // two made the desktop UI read as oversized.
+    expect(kDefaultDesktopUiScalePercent, 100);
+    expect(clampDesktopUiScalePercent(null), 100);
     expect(clampDesktopUiScalePercent(100), 100);
     expect(clampDesktopUiScalePercent(125), 125);
     expect(clampDesktopUiScalePercent(150), 150);
-    expect(clampDesktopUiScalePercent(110), 125);
-    expect(clampDesktopUiScalePercent(0), 125);
+    expect(clampDesktopUiScalePercent(110), 100);
+    expect(clampDesktopUiScalePercent(0), 100);
   });
 
   test('desktop density stays compact below 150%', () {
