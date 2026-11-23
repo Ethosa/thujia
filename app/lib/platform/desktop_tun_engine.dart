@@ -1990,6 +1990,14 @@ class DesktopTunEngine implements VpnEngine {
     _pushLog(_stamp(level, tag, message));
   }
 
+  /// The desktop engine keeps its own in-memory journal for the log pane, so
+  /// there is no shared writer to configure.
+  @override
+  Future<void> setDiagLogSettings({
+    required bool enabled,
+    required bool verbose,
+  }) async {}
+
   @override
   Future<TrafficSnapshot> trafficSnapshot() async {
     try {

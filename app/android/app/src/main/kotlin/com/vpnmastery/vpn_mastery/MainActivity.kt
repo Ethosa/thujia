@@ -62,6 +62,12 @@ class MainActivity : FlutterFragmentActivity() {
     private var trafficBaseTx = -1L
     @Volatile
     private var trafficLastAt = 0L
+
+    /** Rate limit for the /sys/class/net fallback scan. */
+    private val SYSFS_SCAN_INTERVAL_MS = 5_000L
+
+    @Volatile
+    private var sysfsScanAt = 0L
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     @Volatile private var validatedUnderlyingNetwork: Network? = null
 
@@ -319,7 +325,12 @@ class MainActivity : FlutterFragmentActivity() {
                     }
                     "status" -> result.success(VpnStatusStore.read(this))
                     "hasUnderlyingNetwork" -> result.success(hasUnderlyingNetwork())
-                    "trafficSnapshot" -> result.success(tunTrafficBytes())
+                    "trafficSnapshot" -> runOnWorker {
+                        // /proc/net/dev is a disk read: never do it on the
+                        // platform thread, which also drives the UI.
+                        val snapshot = tunTrafficBytes()
+                        replyOnMain(result) { snapshot }
+                    }
                     "takeAppConnectionCounts" -> result.success(VpnMasteryService.takeAppConnectionCounts())
                     "setAppAnalysisEnabled" -> {
                         VpnMasteryService.appAnalysisEnabled = call.argument<Boolean>("enabled") == true
@@ -411,6 +422,13 @@ class MainActivity : FlutterFragmentActivity() {
                                 }
                             }
                         }
+                    }
+                    "setDiagLogSettings" -> {
+                        DiagLog.configure(
+                            enabled = call.argument<Boolean>("enabled") != false,
+                            verbose = call.argument<Boolean>("verbose") == true,
+                        )
+                        result.success(null)
                     }
                     "appendDiagLog" -> {
                         val level = call.argument<String>("level") ?: "I"
@@ -889,18 +907,20 @@ class MainActivity : FlutterFragmentActivity() {
         var tx = 0L
         runCatching {
             File("/proc/net/dev").forEachLine { raw ->
-                val line = raw.trim()
-                val colon = line.indexOf(':')
+                val colon = raw.indexOf(':')
                 if (colon <= 0) return@forEachLine
-                val name = line.substring(0, colon).trim()
-                if (!isTunIface(name)) return@forEachLine
-                val cols = line.substring(colon + 1).trim().split(Regex("\\s+"))
-                if (cols.size < 10) return@forEachLine
-                rx += cols[0].toLongOrNull() ?: 0L
-                tx += cols[8].toLongOrNull() ?: 0L
+                if (!isTunIface(raw.substring(0, colon))) return@forEachLine
+                val cols = parseNetDevCounters(raw, colon) ?: return@forEachLine
+                rx += cols.first
+                tx += cols.second
             }
         }
         if (rx + tx > 0) return rx to tx
+        // Directory listing plus two file reads per interface: only as a
+        // last resort, and not while the counters are merely still zero.
+        val now = SystemClock.elapsedRealtime()
+        if (now - sysfsScanAt in 0 until SYSFS_SCAN_INTERVAL_MS) return 0L to 0L
+        sysfsScanAt = now
         runCatching {
             File("/sys/class/net").listFiles()?.forEach { dir ->
                 if (!dir.isDirectory || !isTunIface(dir.name)) return@forEach
@@ -910,6 +930,37 @@ class MainActivity : FlutterFragmentActivity() {
                 tx += t
             }
         }
+        return rx to tx
+    }
+
+    /**
+     * `/proc/net/dev` counters without allocating a token list per line.
+     * Field 0 is rx bytes, field 8 is tx bytes; both are followed by more
+     * space-separated numbers, so we only walk far enough to read those two.
+     */
+    private fun parseNetDevCounters(line: String, colon: Int): Pair<Long, Long>? {
+        var i = colon + 1
+        val n = line.length
+        var field = 0
+        var rx = 0L
+        var tx = 0L
+        while (field <= 8) {
+            while (i < n && line[i].isWhitespace()) i++
+            if (i >= n) break
+            var value = 0L
+            var digits = 0
+            while (i < n) {
+                val c = line[i]
+                if (c < '0' || c > '9') break
+                value = value * 10 + (c - '0')
+                i++
+                digits++
+            }
+            if (digits == 0) break
+            if (field == 0) rx = value else if (field == 8) tx = value
+            field++
+        }
+        if (field < 9) return null
         return rx to tx
     }
 

@@ -20,6 +20,8 @@ import 'package:vpn_mastery/features/dashboard/dashboard_page.dart';
 import 'package:vpn_mastery/features/desktop/desktop_nav.dart';
 import 'package:vpn_mastery/features/desktop/desktop_shell.dart';
 import 'package:vpn_mastery/features/home/home_page.dart';
+import 'package:vpn_mastery/features/settings/connection_settings_page.dart';
+import 'package:vpn_mastery/features/settings/diagnostics_page.dart';
 import 'package:vpn_mastery/features/settings/display_settings_page.dart';
 import 'package:vpn_mastery/features/settings/settings_page.dart';
 import 'package:vpn_mastery/features/subscriptions/subscriptions_page.dart';
@@ -212,6 +214,8 @@ class PreviewApp extends StatelessWidget {
       'dashboard' => const DashboardPage(),
       'settings' => const SettingsPage(),
       'display' => const DisplaySettingsPage(),
+      'connection' => const ConnectionSettingsPage(),
+      'diag' => const DiagnosticsPage(),
       'subscriptions' => const SubscriptionsPage(),
       _ => const HomePage(),
     };

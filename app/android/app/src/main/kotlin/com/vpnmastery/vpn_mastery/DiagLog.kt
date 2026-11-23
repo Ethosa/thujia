@@ -42,6 +42,24 @@ object DiagLog {
     /** Above this rate we sample (1 in 8) so one hot tunnel cannot flood logd. */
     private const val MAX_LINES_PER_SECOND = 400
 
+    /**
+     * Master switch and verbosity, pushed from Flutter (`diagLogEnabled` /
+     * `diagLogLevel`). Checked before any formatting so a disabled journal
+     * costs one volatile read per call, not a timestamp + string build.
+     */
+    @Volatile
+    private var enabled = true
+
+    @Volatile
+    private var verbose = false
+
+    fun configure(enabled: Boolean, verbose: Boolean) {
+        this.enabled = enabled
+        this.verbose = verbose
+    }
+
+    fun isEnabled(): Boolean = enabled
+
     private val ring = ArrayDeque<String>(256)
     private val ringLock = Any()
 
@@ -155,6 +173,10 @@ object DiagLog {
      * safe from the libbox routing callback and from the Android main thread.
      */
     private fun append(level: String, tag: String, msg: String) {
+        if (!enabled) return
+        // Debug lines are the noisy ones (per-connection trace); everything at
+        // or above info is kept unless the journal is switched off entirely.
+        if (level == "D" && !verbose) return
         // Cap huge payloads (full core JSON / domain lists) so the ring + UI stay responsive.
         val clipped =
             if (msg.length > 4000) msg.take(4000) + "…(+${msg.length - 4000} chars)" else msg

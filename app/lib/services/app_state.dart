@@ -62,6 +62,22 @@ import 'package:vpn_mastery/widgets/ui_feedback.dart';
 
 enum VpnUiStatus { disconnected, connecting, connected, error }
 
+/// How much the app writes to the shared diagnostics journal.
+enum DiagLogLevel {
+  errors,
+  normal,
+  verbose;
+
+  String get prefsValue => name;
+
+  static DiagLogLevel fromPrefs(String? raw) {
+    for (final e in DiagLogLevel.values) {
+      if (e.name == raw) return e;
+    }
+    return DiagLogLevel.normal;
+  }
+}
+
 enum SubRefreshInterval { off, every1h, every6h, every12h, every24h }
 
 extension SubRefreshIntervalX on SubRefreshInterval {
@@ -233,6 +249,11 @@ class AppState extends ChangeNotifier {
 
   /// Hairline borders around cards / chips. Off by default — fill only.
   bool showOutlines = false;
+
+  /// Diagnostics journal: master switch plus verbosity. Every core also has
+  /// its own log level under "Технические настройки VPN".
+  bool diagLogEnabled = true;
+  DiagLogLevel diagLogLevel = DiagLogLevel.normal;
   bool appLockEnabled = false;
   bool closeToTray = true;
   bool windowsAutostart = false;
@@ -911,6 +932,8 @@ class AppState extends ChangeNotifier {
     appThemeMode = AppThemeMode.fromPrefs(prefs.getString('appThemeMode'));
     appPalette = AppPalette.fromPrefs(prefs.getString('appPalette'));
     showOutlines = prefs.getBool('showOutlines') ?? false;
+    diagLogEnabled = prefs.getBool('diagLogEnabled') ?? true;
+    diagLogLevel = DiagLogLevel.fromPrefs(prefs.getString('diagLogLevel'));
     appLockEnabled = prefs.getBool('appLockEnabled') ?? false;
     closeToTray = prefs.getBool('closeToTray') ?? true;
     windowsAutostart = prefs.getBool('windowsAutostart') ?? false;
@@ -1047,6 +1070,7 @@ class AppState extends ChangeNotifier {
 
     // Idempotent: a second load() must not stack a second status listener.
     await _statusSub?.cancel();
+    unawaited(_pushDiagSettings());
     _statusSub = _bridge.statusStream.listen(_onStatus);
     _onStatus(await _bridge.status());
   }
@@ -1212,6 +1236,8 @@ class AppState extends ChangeNotifier {
         'appThemeMode': appThemeMode.prefsValue,
         'appPalette': appPalette.prefsValue,
         'showOutlines': showOutlines,
+        'diagLogEnabled': diagLogEnabled,
+        'diagLogLevel': diagLogLevel.prefsValue,
         'appLockEnabled': appLockEnabled,
         'closeToTray': closeToTray,
         'windowsAutostart': windowsAutostart,
@@ -1385,6 +1411,8 @@ class AppState extends ChangeNotifier {
     await _putPref(prefs, 'appThemeMode', appThemeMode.prefsValue);
     await _putPref(prefs, 'appPalette', appPalette.prefsValue);
     await _putPref(prefs, 'showOutlines', showOutlines);
+    await _putPref(prefs, 'diagLogEnabled', diagLogEnabled);
+    await _putPref(prefs, 'diagLogLevel', diagLogLevel.prefsValue);
     await _putPref(prefs, 'appLockEnabled', appLockEnabled);
     await _putPref(prefs, 'closeToTray', closeToTray);
     await _putPref(prefs, 'windowsAutostart', windowsAutostart);
@@ -2261,35 +2289,59 @@ class AppState extends ChangeNotifier {
         n.contains('meta');
   }
 
-  void _syncNotification() {
+  /// Minimum spacing between traffic-only notification refreshes. The
+  /// traffic poll runs every second and each updateNotification is a
+  /// startService() round-trip, which showed up as main-thread jank.
+  static const _kNotificationMinInterval = Duration(seconds: 5);
+
+  String? _notifStateSig;
+  DateTime _notifPushedAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  void _syncNotification({bool force = false}) {
     if (isDesktopHost) return;
     if (vpnStatus != VpnUiStatus.connected &&
         vpnStatus != VpnUiStatus.connecting) {
+      _notifStateSig = null;
       return;
     }
     final profile = selectedProfile;
     if (profile == null) return;
     final title = DisplayLabels.node(profile, unnamed: t.unnamedServer);
     final core = activeCore;
-    final String text;
+    final pingMs = vpnStatus == VpnUiStatus.connected
+        ? displayPing(profile.id)
+        : null;
+    final connectedAtMs = vpnStatus == VpnUiStatus.connected
+        ? _connectedAt?.millisecondsSinceEpoch
+        : 0;
+    final String status;
     if (vpnStatus == VpnUiStatus.connecting) {
-      text = reconnecting ? t.reconnecting : t.connecting;
+      status = reconnecting ? t.reconnecting : t.connecting;
     } else {
-      final ping = displayPing(profile.id);
-      final status = ping != null ? t.connectedWithPing(ping) : t.connected;
-      final line = trafficLine;
-      text = line.isEmpty ? status : '$status\n$line';
+      status = pingMs != null ? t.connectedWithPing(pingMs) : t.connected;
     }
+    // Everything except the byte counter: when this is unchanged the update
+    // is a pure traffic refresh and can wait for the throttle window.
+    final sig =
+        '$title|$status|${core?.wireName}|$pingMs|$connectedAtMs';
+    final now = DateTime.now();
+    if (!force &&
+        sig == _notifStateSig &&
+        now.difference(_notifPushedAt) < _kNotificationMinInterval) {
+      return;
+    }
+    _notifStateSig = sig;
+    _notifPushedAt = now;
+    final line = trafficLine;
+    final text = line.isEmpty ? status : '$status\n$line';
     unawaited(
       _bridge.updateNotification(
         title: title,
         text: text,
         subtext: core?.label,
-        pingMs: vpnStatus == VpnUiStatus.connected ? displayPing(profile.id) : null,
+        pingMs: pingMs,
         coreId: core?.wireName,
-        connectedAtMs: vpnStatus == VpnUiStatus.connected
-            ? _connectedAt?.millisecondsSinceEpoch
-            : 0,
+        connectedAtMs: connectedAtMs,
       ),
     );
   }
@@ -2901,6 +2953,33 @@ class AppState extends ChangeNotifier {
     denseUi = v;
     notifyListeners();
     _saveSoon();
+  }
+
+  Future<void> setDiagLogEnabled(bool v) async {
+    if (diagLogEnabled == v) return;
+    diagLogEnabled = v;
+    notifyListeners();
+    _saveSoon();
+    await _pushDiagSettings();
+  }
+
+  Future<void> setDiagLogLevel(DiagLogLevel v) async {
+    if (diagLogLevel == v) return;
+    diagLogLevel = v;
+    notifyListeners();
+    _saveSoon();
+    await _pushDiagSettings();
+  }
+
+  /// Mirrors the setting into the native writer so a disabled journal costs
+  /// nothing: the Kotlin side drops lines before formatting them.
+  Future<void> _pushDiagSettings() async {
+    try {
+      await _bridge.setDiagLogSettings(
+        enabled: diagLogEnabled,
+        verbose: diagLogLevel == DiagLogLevel.verbose,
+      );
+    } catch (_) {}
   }
 
   Future<void> setSimpleServerList(bool v) async {

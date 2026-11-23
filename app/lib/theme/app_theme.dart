@@ -410,7 +410,7 @@ class AppTheme {
         dense: dense,
         contentPadding: EdgeInsets.symmetric(horizontal: dense ? 12 : 16),
         horizontalTitleGap: dense ? 10 : 14,
-        minVerticalPadding: dense ? 4 : 8,
+        minVerticalPadding: dense ? 2 : 6,
         minLeadingWidth: dense ? 28 : 34,
         iconColor: scheme.onSurfaceVariant,
         textColor: scheme.onSurface,
@@ -654,6 +654,9 @@ class AppTheme {
       ),
       radioTheme: RadioThemeData(
         visualDensity: VisualDensity.compact,
+        // The whole row is tappable, so the radio itself does not need a
+        // 48 dp halo on top of it — that halo was what padded radio rows.
+        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
         fillColor: WidgetStateProperty.resolveWith(
           (s) => s.contains(WidgetState.selected)
               ? scheme.primary

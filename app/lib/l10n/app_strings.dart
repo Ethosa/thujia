@@ -456,6 +456,24 @@ class AppStrings {
   String get diagOpenFolder =>
       isRu ? 'Открыть папку с логами' : 'Open logs folder';
   String get diagEmpty => isRu ? 'Журнал пока пуст' : 'The log is empty';
+  String get logging => isRu ? 'Логирование' : 'Logging';
+  String get diagJournal => isRu ? 'Писать журнал' : 'Write journal';
+  String get diagJournalHint => isRu
+      ? 'Общий журнал для поиска проблем. Выключенный журнал не пишется вообще'
+      : 'Shared journal for troubleshooting. When off nothing is written at all';
+  String get diagLevel => isRu ? 'Уровень' : 'Level';
+  String get diagLevelErrors => isRu ? 'Ошибки' : 'Errors';
+  String get diagLevelNormal => isRu ? 'Обычный' : 'Normal';
+  String get diagLevelVerbose => isRu ? 'Подробный' : 'Verbose';
+  String get diagLevelHint => isRu
+      ? 'Подробный включает отладочные строки ядра и соединений'
+      : 'Verbose adds debug lines from the core and connections';
+  String get diagLogStateOff => isRu ? 'Журнал выключен' : 'Journal off';
+  String diagLogStateOn(String level) =>
+      isRu ? 'Уровень: $level' : 'Level: $level';
+  String get diagCoreLogs => isRu
+      ? 'Логи ядра (уровень каждого движка)'
+      : 'Core logs (per-engine level)';
   String get diagCopied => isRu ? 'Скопировано' : 'Copied';
   String get diagShared => isRu ? 'Файл журнала готов' : 'Log file is ready';
   String get diagHint => isRu

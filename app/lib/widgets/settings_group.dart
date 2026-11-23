@@ -38,47 +38,44 @@ class SettingsGroup extends StatelessWidget {
             Padding(
               padding: EdgeInsets.fromLTRB(desktop ? 16 : 2, 4, 16, 6),
               child: Row(
-                crossAxisAlignment: subtitle != null
-                    ? CrossAxisAlignment.start
-                    : CrossAxisAlignment.center,
+                // The icon belongs to the caption line only: with a subtitle
+                // the row used to top-align while the title carried a 6 px
+                // padding, which left the icon sitting above the text.
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (icon != null) ...[
-                    Icon(
-                      icon,
-                      size: desktop ? 16 : 12,
-                      color: scheme.onSurfaceVariant,
+                  if (icon != null)
+                    Padding(
+                      padding: EdgeInsets.only(top: desktop ? 0 : 1),
+                      child: SizedBox(
+                        width: desktop ? 16 : 14,
+                        height: desktop ? 16 : 12,
+                        child: Icon(
+                          icon,
+                          size: desktop ? 16 : 12,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
                     ),
-                    SizedBox(width: desktop ? 8 : 6),
-                  ],
+                  if (icon != null) SizedBox(width: desktop ? 8 : 6),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         if (title != null)
-                          Padding(
-                            padding: EdgeInsets.only(
-                              top: !desktop &&
-                                      icon != null &&
-                                      subtitle != null
-                                  ? 6
-                                  : desktop && subtitle != null
-                                  ? 1
-                                  : 0,
-                            ),
-                            child: Text(
-                              title!.toUpperCase(),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: AppType.mono(
-                                size: 9.5,
-                                weight: FontWeight.w700,
-                                color: scheme.onSurfaceVariant,
-                                letterSpacing: 1.0,
-                              ),
+                          Text(
+                            title!.toUpperCase(),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppType.mono(
+                              size: 9.5,
+                              weight: FontWeight.w700,
+                              color: scheme.onSurfaceVariant,
+                              letterSpacing: 1.0,
+                              height: 1.25,
                             ),
                           ),
                         if (subtitle != null) ...[
-                          if (title != null) const SizedBox(height: 4),
+                          if (title != null) const SizedBox(height: 3),
                           Text(
                             subtitle!,
                             style: theme.textTheme.bodySmall?.copyWith(
@@ -94,6 +91,7 @@ class SettingsGroup extends StatelessWidget {
                 ],
               ),
             ),
+
           // Material (not DecoratedBox): list tiles paint ink on it.
           Material(
             color: scheme.surfaceContainerLow,

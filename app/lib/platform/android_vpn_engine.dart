@@ -18,6 +18,11 @@ class AndroidVpnEngine implements VpnEngine {
             const EventChannel('com.vpnmastery.vpn_mastery/vpn_status');
 
   final MethodChannel _methods;
+
+  /// Mirrors [setDiagLogSettings]; defaults match the app defaults so
+  /// early boot logging is not dropped.
+  bool _diagEnabled = true;
+  bool _diagVerbose = false;
   final EventChannel _events;
   Stream<String>? _statusStream;
 
@@ -347,11 +352,30 @@ class AndroidVpnEngine implements VpnEngine {
     String tag = 'flutter',
     String level = 'I',
   }) async {
+    // Mirrors the native gate: a disabled journal must not cost a platform
+    // channel round-trip per line either.
+    if (!_diagEnabled) return;
+    if (level == 'D' && !_diagVerbose) return;
     await _methods.invokeMethod<void>('appendDiagLog', {
       'message': message,
       'tag': tag,
       'level': level,
     });
+  }
+
+  @override
+  Future<void> setDiagLogSettings({
+    required bool enabled,
+    required bool verbose,
+  }) async {
+    _diagEnabled = enabled;
+    _diagVerbose = verbose;
+    try {
+      await _methods.invokeMethod<void>('setDiagLogSettings', {
+        'enabled': enabled,
+        'verbose': verbose,
+      });
+    } catch (_) {}
   }
 
   @override

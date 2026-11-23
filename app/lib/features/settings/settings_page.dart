@@ -208,7 +208,12 @@ class SettingsPage extends StatelessWidget {
           ListTile(
             leading: const SettingsLeadingIcon(Icons.bug_report_rounded),
             title: Text(t.settingsDiagnostics),
-            subtitle: Text(t.settingsDiagnosticsHint, maxLines: 2),
+            // Surfacing the journal state here is the only way to see it
+            // from the phone settings without opening Diagnostics.
+            subtitle: Text(
+              '${t.settingsDiagnosticsHint} · ${_journalLabel(state, t)}',
+              maxLines: 2,
+            ),
             trailing: const Icon(Icons.chevron_right_rounded),
             onTap: () => openAppPage(context, const DiagnosticsPage()),
           ),
@@ -285,4 +290,13 @@ class SettingsPage extends StatelessWidget {
       ),
     );
   }
+}
+String _journalLabel(AppState state, AppStrings t) {
+  if (!state.diagLogEnabled) return t.diagLogStateOff;
+  final level = switch (state.diagLogLevel) {
+    DiagLogLevel.errors => t.diagLevelErrors,
+    DiagLogLevel.normal => t.diagLevelNormal,
+    DiagLogLevel.verbose => t.diagLevelVerbose,
+  };
+  return t.diagLogStateOn(level);
 }

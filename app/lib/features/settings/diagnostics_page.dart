@@ -7,6 +7,8 @@ import 'package:vpn_mastery/services/app_state.dart';
 import 'package:vpn_mastery/widgets/desktop_narrow.dart';
 import 'package:vpn_mastery/widgets/desktop_scroll.dart';
 import 'package:vpn_mastery/widgets/log_view.dart';
+import 'package:vpn_mastery/widgets/settings_group.dart';
+import 'package:vpn_mastery/features/settings/tech_vpn_settings_page.dart';
 import 'package:vpn_mastery/widgets/ui_feedback.dart';
 
 class DiagnosticsPage extends StatefulWidget {
@@ -42,14 +44,22 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
     _log = text;
   }
 
+  /// A stalled bridge (busy core process, a wedged worker) must not leave
+  /// the page on a spinner with every button disabled.
+  static const _bridgeTimeout = Duration(seconds: 8);
+
   Future<void> _reload() async {
     setState(() {
       _loading = true;
     });
     try {
       final state = AppStateScope.of(context);
-      await state.dumpDiagSnapshot(reason: 'diagnostics_refresh');
-      final text = await state.bridge.getDiagLogs();
+      await state
+          .dumpDiagSnapshot(reason: 'diagnostics_refresh')
+          .timeout(_bridgeTimeout, onTimeout: () {});
+      final text = await state.bridge
+          .getDiagLogs()
+          .timeout(_bridgeTimeout, onTimeout: () => _log);
       if (!mounted) return;
       setState(() {
         _applyLog(text);
@@ -75,8 +85,12 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
 
   Future<void> _copy(AppStrings t) async {
     final state = AppStateScope.of(context);
-    await state.dumpDiagSnapshot(reason: 'diagnostics_copy');
-    final text = await state.bridge.getDiagLogs();
+    await state
+        .dumpDiagSnapshot(reason: 'diagnostics_copy')
+        .timeout(_bridgeTimeout, onTimeout: () {});
+    final text = await state.bridge
+        .getDiagLogs()
+        .timeout(_bridgeTimeout, onTimeout: () => _log);
     await Clipboard.setData(ClipboardData(text: text));
     if (!mounted) return;
     setState(() => _applyLog(text));
@@ -166,12 +180,68 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
               ],
             ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-            child: Text(
-              t.diagHint,
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+            child: SettingsGroup(
+              title: t.logging,
+              icon: Icons.tune_rounded,
+              children: [
+              SwitchListTile(
+                dense: true,
+                title: Text(t.diagJournal),
+                subtitle: Text(t.diagJournalHint),
+                value: state.diagLogEnabled,
+                onChanged: (v) => state.setDiagLogEnabled(v),
               ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: SegmentedButton<DiagLogLevel>(
+                    showSelectedIcon: false,
+                    style: const ButtonStyle(
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    segments: [
+                      ButtonSegment(
+                        value: DiagLogLevel.errors,
+                        label: Text(t.diagLevelErrors),
+                      ),
+                      ButtonSegment(
+                        value: DiagLogLevel.normal,
+                        label: Text(t.diagLevelNormal),
+                      ),
+                      ButtonSegment(
+                        value: DiagLogLevel.verbose,
+                        label: Text(t.diagLevelVerbose),
+                      ),
+                    ],
+                    selected: {state.diagLogLevel},
+                    onSelectionChanged: state.diagLogEnabled
+                        ? (sel) => state.setDiagLogLevel(sel.first)
+                        : null,
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+                child: Text(
+                  t.diagLevelHint,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              ListTile(
+                dense: true,
+                title: Text(t.diagCoreLogs),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const TechVpnSettingsPage(),
+                  ),
+                ),
+              ),
+              ],
             ),
           ),
           Padding(
@@ -218,6 +288,15 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
               ],
             ),
           ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+            child: Text(
+              t.diagHint,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
           const Divider(height: 1),
           Expanded(
             child: _loading
@@ -257,5 +336,4 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
         ],
       ),
     );
-  }
-}
+  }}

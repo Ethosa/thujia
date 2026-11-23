@@ -102,4 +102,10 @@ abstract class VpnEngine {
   });
 
   Future<TrafficSnapshot> trafficSnapshot();
+
+  /// Native writers respect this; engines without a shared journal ignore it.
+  Future<void> setDiagLogSettings({
+    required bool enabled,
+    required bool verbose,
+  }) async {}
 }

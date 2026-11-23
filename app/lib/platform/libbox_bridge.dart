@@ -163,4 +163,11 @@ class LibboxBridge {
   }
 
   Future<TrafficSnapshot> trafficSnapshot() => _engine.trafficSnapshot();
+
+  Future<void> setDiagLogSettings({
+    required bool enabled,
+    required bool verbose,
+  }) {
+    return _engine.setDiagLogSettings(enabled: enabled, verbose: verbose);
+  }
 }
