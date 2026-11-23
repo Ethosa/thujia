@@ -5,7 +5,7 @@
 //   build/windows/x64/runner/Debug/thujia.exe
 //
 // It forces the Android target platform so the mobile layouts are used.
-import 'dart:ui' as ui;
+import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -27,7 +27,9 @@ void main() {
   WidgetsFlutterBinding.ensureInitialized();
   // Phone layout on the desktop preview.
   debugDefaultTargetPlatformOverride = TargetPlatform.android;
-  runApp(PreviewApp(state: seedState()));
+  final screen = Platform.environment['PREVIEW_SCREEN'] ?? 'home';
+  final dark = (Platform.environment['PREVIEW_THEME'] ?? 'dark') != 'light';
+  runApp(PreviewApp(state: seedState(), screen: screen, dark: dark));
 }
 
 Profile _profile(
@@ -139,13 +141,28 @@ AppState seedState() {
 }
 
 class PreviewApp extends StatelessWidget {
-  const PreviewApp({super.key, required this.state});
+  const PreviewApp({
+    super.key,
+    required this.state,
+    this.screen = 'home',
+    this.dark = true,
+  });
 
   final AppState state;
+  final String screen;
+  final bool dark;
 
   @override
   Widget build(BuildContext context) {
-    final theme = AppTheme.dark(AppPalette.indigo, dense: true);
+    final theme = dark
+        ? AppTheme.dark(AppPalette.indigo, dense: true)
+        : AppTheme.light(AppPalette.indigo, dense: true);
+    final widget = switch (screen) {
+      'dashboard' => const DashboardPage(),
+      'settings' => const SettingsPage(),
+      'subscriptions' => const SubscriptionsPage(),
+      _ => const HomePage(),
+    };
     return AppStateScope(
       notifier: state,
       child: MaterialApp(
@@ -153,114 +170,16 @@ class PreviewApp extends StatelessWidget {
         theme: theme,
         darkTheme: theme,
         themeMode: ThemeMode.dark,
-        home: const _Sheet(),
-      ),
-    );
-  }
-}
-
-/// Design sheet: the four main screens at phone size, side by side.
-class _Sheet extends StatelessWidget {
-  const _Sheet();
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Scaffold(
-      backgroundColor: const Color(0xFF05060A),
-      body: Center(
-        child: FittedBox(
-          fit: BoxFit.contain,
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _Frame(label: 'Node list · dense', child: const HomePage()),
-                const SizedBox(width: 18),
-                _Frame(label: 'Dashboard', child: const DashboardPage()),
-                const SizedBox(width: 18),
-                _Frame(label: 'Settings', child: const SettingsPage()),
-                const SizedBox(width: 18),
-                _Frame(
-                  label: 'Subscriptions',
-                  child: const SubscriptionsPage(),
-                ),
-              ],
-            ),
+        home: MediaQuery(
+          data: const MediaQueryData(
+            size: Size(390, 844),
+            devicePixelRatio: 1,
+            padding: EdgeInsets.only(top: 24, bottom: 8),
+            textScaler: TextScaler.noScaling,
           ),
-        ),
-      ),
-      bottomNavigationBar: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 10),
-        child: Text(
-          'THUJIA · Linear / IDE / Compact design pass',
-          textAlign: TextAlign.center,
-          style: AppType.mono(
-            size: 11,
-            color: scheme.onSurfaceVariant,
-            letterSpacing: 1.4,
-          ),
+          child: widget,
         ),
       ),
     );
   }
 }
-
-class _Frame extends StatelessWidget {
-  const _Frame({required this.label, required this.child});
-
-  final String label;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.only(bottom: 8, left: 2),
-          child: Text(
-            label.toUpperCase(),
-            style: AppType.mono(
-              size: 10,
-              color: scheme.onSurfaceVariant,
-              letterSpacing: 1.2,
-            ),
-          ),
-        ),
-        Container(
-          width: 390,
-          height: 844,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(26),
-            border: Border.all(color: const Color(0xFF262A31), width: 1.5),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x66000000),
-                blurRadius: 30,
-                offset: Offset(0, 12),
-              ),
-            ],
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: MediaQuery(
-            data: const MediaQueryData(
-              size: Size(390, 844),
-              devicePixelRatio: 3,
-              padding: EdgeInsets.only(top: 28, bottom: 12),
-              textScaler: TextScaler.noScaling,
-            ),
-            child: child,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-/// Silences the unused-import lint for `ui` (kept for future image export).
-// ignore: unused_element
-ui.Image? _unused;
