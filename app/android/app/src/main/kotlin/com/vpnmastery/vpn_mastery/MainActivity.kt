@@ -37,6 +37,8 @@ import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 
 class MainActivity : FlutterFragmentActivity() {
     private val methodChannelName = "com.vpnmastery.vpn_mastery/vpn"
@@ -62,6 +64,45 @@ class MainActivity : FlutterFragmentActivity() {
     private var trafficLastAt = 0L
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     @Volatile private var validatedUnderlyingNetwork: Network? = null
+
+    /**
+     * PackageManager lookups, icon rasterising and diag snapshots are far too
+     * slow for the platform (UI) thread — one icon is a drawable decode plus a
+     * PNG compress, and a 300-app picker froze the whole window. All of it runs
+     * here and answers back on the main thread.
+     */
+    private val worker: java.util.concurrent.ExecutorService by lazy {
+        Executors.newFixedThreadPool(2) { r ->
+            Thread(r, "thujia-ui-worker").apply { isDaemon = true }
+        }
+    }
+    private val iconCache = ConcurrentHashMap<String, ByteArray>()
+
+    /// App icons are a few KB each; an unbounded map of them is a slow leak
+    /// on devices with hundreds of packages.
+    private fun cacheIcon(pkg: String, png: ByteArray) {
+        if (iconCache.size >= 240) iconCache.clear()
+        iconCache[pkg] = png
+    }
+
+    private fun <T> replyOnMain(result: MethodChannel.Result, block: () -> T) {
+        val value = try {
+            block()
+        } catch (t: Throwable) {
+            DiagLog.e("MainActivity", "worker failed: ${t.message}")
+            startHandler.post { runCatching { result.error("WORKER", t.message, null) } }
+            return
+        }
+        startHandler.post { runCatching { result.success(value) } }
+    }
+
+    private fun runOnWorker(block: () -> Unit) {
+        worker.execute {
+            runCatching(block).onFailure {
+                DiagLog.e("MainActivity", "worker failed: ${it.message}")
+            }
+        }
+    }
 
     private val statusReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -287,59 +328,88 @@ class MainActivity : FlutterFragmentActivity() {
                     }
                     "version" -> result.success(VpnMasteryService.bundledLibboxVersion(this))
                     "aboutInfo" -> {
-                        try {
-                            result.success(aboutInfo())
-                        } catch (e: Exception) {
-                            result.error("ABOUT", e.message, null)
+                        runOnWorker {
+                            replyOnMain(result) { aboutInfo() }
                         }
                     }
                     "listInstalledApps" -> {
-                        try {
-                            result.success(listInstalledApps())
-                        } catch (e: Exception) {
-                            result.error("APPS", e.message, null)
+                        runOnWorker {
+                            replyOnMain(result) { listInstalledApps() }
                         }
                     }
                     "getAppIcon" -> {
                         val pkg = call.argument<String>("packageName") ?: ""
-                        result.success(if (pkg.isEmpty()) null else appIconPng(pkg))
+                        if (pkg.isEmpty()) {
+                            result.success(null)
+                            return@setMethodCallHandler
+                        }
+                        iconCache[pkg]?.let {
+                            result.success(it)
+                            return@setMethodCallHandler
+                        }
+                        runOnWorker {
+                            replyOnMain(result) {
+                                appIconPng(pkg)?.also { cacheIcon(pkg, it) }
+                            }
+                        }
                     }
-                    "getDiagLogs" -> result.success(DiagLog.snapshot())
+                    "getDiagLogs" -> {
+                        runOnWorker {
+                            replyOnMain(result) { DiagLog.snapshot() }
+                        }
+                    }
                     "clearDiagLogs" -> {
                         DiagLog.clear()
                         result.success(null)
                     }
                     "exportDiagLogs" -> {
-                        try {
-                            DiagLog.writeHeader(this)
-                            result.success(DiagLog.exportToFile(this))
-                        } catch (e: Exception) {
-                            result.error("EXPORT", e.message, null)
+                        runOnWorker {
+                            replyOnMain(result) {
+                                DiagLog.writeHeader(this)
+                                DiagLog.exportToFile(this)
+                            }
                         }
                     }
                     "shareDiagLogs" -> {
-                        try {
-                            DiagLog.writeHeader(
-                                this,
-                                mapOf("event" to "manual_share"),
-                            )
-                            val path = DiagLog.exportToFile(this)
-                            val file = File(path)
-                            val uri: Uri = FileProvider.getUriForFile(
-                                this,
-                                "$packageName.fileprovider",
-                                file,
-                            )
-                            val send = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_SUBJECT, "Thujia VPN diagnostics")
-                                putExtra(Intent.EXTRA_STREAM, uri)
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        runOnWorker {
+                            val path = try {
+                                DiagLog.writeHeader(this, mapOf("event" to "manual_share"))
+                                DiagLog.exportToFile(this)
+                            } catch (e: Exception) {
+                                startHandler.post {
+                                    runCatching { result.error("SHARE", e.message, null) }
+                                }
+                                return@runOnWorker
                             }
-                            startActivity(Intent.createChooser(send, "Share diagnostics"))
-                            result.success(path)
-                        } catch (e: Exception) {
-                            result.error("SHARE", e.message, null)
+                            // File work happened off the UI thread; the chooser
+                            // itself belongs on it.
+                            startHandler.post {
+                                val launched = runCatching {
+                                    val uri: Uri = FileProvider.getUriForFile(
+                                        this,
+                                        "$packageName.fileprovider",
+                                        File(path),
+                                    )
+                                    val send = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_SUBJECT, "Thujia VPN diagnostics")
+                                        putExtra(Intent.EXTRA_STREAM, uri)
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    startActivity(Intent.createChooser(send, "Share diagnostics"))
+                                }
+                                if (launched.isFailure) {
+                                    runCatching {
+                                        result.error(
+                                            "SHARE",
+                                            launched.exceptionOrNull()?.message,
+                                            null,
+                                        )
+                                    }
+                                } else {
+                                    runCatching { result.success(path) }
+                                }
+                            }
                         }
                     }
                     "appendDiagLog" -> {
@@ -501,7 +571,10 @@ class MainActivity : FlutterFragmentActivity() {
                                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                 },
                             )
-                            DiagLog.i("MainActivity", "openUri ${ThujiaMeta.redactUri(uri)}")
+                            DiagLog.i(
+                                "MainActivity",
+                                "openUri ${ThujiaMeta.redactUriUserInfo(uri)}",
+                            )
                             result.success(true)
                         } catch (e: Exception) {
                             DiagLog.e("MainActivity", "openUri failed: ${e.message}")

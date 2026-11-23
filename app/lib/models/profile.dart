@@ -243,15 +243,17 @@ class Profile {
   };
 
   factory Profile.fromJson(Map<String, dynamic> json) => Profile(
-    id: json['id'] as String,
-    name: json['name'] as String,
+    id: json['id'] as String? ?? '',
+    name: json['name'] as String? ?? '',
     protocol: ProxyProtocol.values.firstWhere(
       (e) => e.name == json['protocol'],
       orElse: () => ProxyProtocol.unknown,
     ),
     server: json['server'] as String? ?? '',
-    serverPort: json['serverPort'] as int? ?? 0,
-    outbound: Map<String, dynamic>.from(json['outbound'] as Map),
+    serverPort: (json['serverPort'] as num?)?.toInt() ?? 0,
+    outbound: json['outbound'] is Map
+        ? Map<String, dynamic>.from(json['outbound'] as Map)
+        : <String, dynamic>{},
     rawUri: json['rawUri'] as String?,
   );
 }

@@ -23,7 +23,9 @@ List<Profile> distributeSmartCandidates(
   while (groups.values.any((nodes) => nodes.isNotEmpty)) {
     final active = groups.keys.where((id) => groups[id]!.isNotEmpty).toList();
     final total = active.fold<int>(0, (sum, id) => sum + weights[id]!);
-    for (final id in active) credit[id] = credit[id]! + weights[id]!;
+    for (final id in active) {
+      credit[id] = credit[id]! + weights[id]!;
+    }
     active.sort((a, b) => credit[b]!.compareTo(credit[a]!));
     final chosen = active.first;
     credit[chosen] = credit[chosen]! - total;

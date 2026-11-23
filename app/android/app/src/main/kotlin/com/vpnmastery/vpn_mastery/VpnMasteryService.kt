@@ -182,25 +182,28 @@ open class VpnMasteryService : VpnService(), LibboxPlatformDefaults {
         tunReady = false
         protectOkCount = 0
         protectFailCount = 0
-        verboseLibbox = ThujiaMeta.verboseLibbox(config)
-        hevLogLevel = ThujiaMeta.hevLogLevel(config)
-        hevAuth = LocalProxyAuth.fromConfig(config)
-        DiagLog.writeHeader(
-            this,
-            mapOf(
-                "event" to "startCore",
-                "coreId" to coreId,
-                "configBytes" to config.length.toString(),
-                "title" to notif.title,
-                "path" to if (usesHevSocks(config)) "hev+socks" else "libbox-tun",
-                "trace" to ThujiaMeta.trace(config).toString(),
-                "logVerbose" to verboseLibbox.toString(),
-            ),
-        )
-        DiagLog.i(TAG, "config preview=${config.take(800).replace(Regex("\"(password|uuid|private_key|psk|pre_shared_key|auth_str|auth|token|username|short_id)\"\\s*:\\s*\"[^\"]*\""), "\"$1\":\"***\"")}")
-        rememberProxyOutbound(config)
         startFg()
+        // A Service shares the process main thread with the Flutter platform
+        // channel, so parsing a 100 KB config here stalled every pending
+        // platform reply. Everything below only feeds the worker.
         executor.execute {
+            verboseLibbox = ThujiaMeta.verboseLibbox(config)
+            hevLogLevel = ThujiaMeta.hevLogLevel(config)
+            hevAuth = LocalProxyAuth.fromConfig(config)
+            DiagLog.writeHeader(
+                this,
+                mapOf(
+                    "event" to "startCore",
+                    "coreId" to coreId,
+                    "configBytes" to config.length.toString(),
+                    "title" to notif.title,
+                    "path" to if (usesHevSocks(config)) "hev+socks" else "libbox-tun",
+                    "trace" to ThujiaMeta.trace(config).toString(),
+                    "logVerbose" to verboseLibbox.toString(),
+                ),
+            )
+            DiagLog.i(TAG, "config preview=${config.take(800).replace(Regex("\"(password|uuid|private_key|psk|pre_shared_key|auth_str|auth|token|username|short_id)\"\\s*:\\s*\"[^\"]*\""), "\"$1\":\"***\"")}")
+            rememberProxyOutbound(config)
             try {
                 if (commandServer != null || tunFd != null) {
                     DiagLog.w(

@@ -6,21 +6,53 @@ import android.os.Process
 import java.io.File
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
-import java.nio.channels.FileLock
 import java.text.SimpleDateFormat
+import java.util.ArrayDeque
 import java.util.Date
 import java.util.Locale
-import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * In-memory + shared-file diagnostics across main / :xray / :awg / :tt / :olcrtc / :mieru / :qwdtt / :csqtt / :openflux / :mihomo / :probe / :probeBox.
  * File lives under the app's shared filesDir so every process appends the same ring.
+ *
+ * Threading contract: [append] must never touch the disk. Callers include the
+ * libbox packet-routing callback and the Android main thread; a synchronous
+ * open+flock+write per line (the old implementation) stalled the tunnel and
+ * froze the UI whenever trace logging was on. Writes now go through a single
+ * bounded queue drained by a daemon thread, and the ring is an O(1) deque.
  */
 object DiagLog {
     private const val MAX_LINES = 8000
     private const val FILE_NAME = "thujia_diag_ring.log"
-    private val lines = CopyOnWriteArrayList<String>()
-    private val timeFmt = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
+
+    /** Rotate the file at this size; we keep the newest half. */
+    private const val MAX_FILE_BYTES = 2_000_000L
+
+    /** Bytes of history seeded into memory when a process starts. */
+    private const val SEED_BYTES = 128 * 1024L
+
+    /** Upper bound for a snapshot read, so opening Diagnostics stays cheap. */
+    private const val SNAPSHOT_BYTES = 512 * 1024L
+
+    /** Bounded queue: a trace-level burst drops lines instead of blocking. */
+    private const val WRITE_QUEUE_CAPACITY = 2048
+
+    /** Above this rate we sample (1 in 8) so one hot tunnel cannot flood logd. */
+    private const val MAX_LINES_PER_SECOND = 400
+
+    private val ring = ArrayDeque<String>(256)
+    private val ringLock = Any()
+
+    private val pending = LinkedBlockingQueue<String>(WRITE_QUEUE_CAPACITY)
+    private val dropped = AtomicLong(0)
+
+    /** SimpleDateFormat is not thread-safe: one instance per thread. */
+    private val timeFmt = ThreadLocal.withInitial {
+        SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
+    }
+
     private val processLabel: String by lazy {
         val name = ApplicationGetProcessName.get()
         when {
@@ -42,30 +74,63 @@ object DiagLog {
     @Volatile
     private var logFile: File? = null
 
+    @Volatile
+    private var writer: Thread? = null
+    private val writerLock = Any()
+
+    private var rateWindowStart = 0L
+    private var rateCount = 0
+    private var rateSuppressed = 0
+
     fun init(context: Context) {
         if (logFile != null) return
         synchronized(this) {
             if (logFile != null) return
             val dir = File(context.applicationContext.filesDir, "diag").apply { mkdirs() }
-            logFile = File(dir, FILE_NAME)
-            // Seed in-memory from disk so UI sees other processes' lines after restart.
-            runCatching {
-                val existing = logFile?.takeIf { it.exists() }?.readLines().orEmpty()
-                if (existing.isNotEmpty() && lines.isEmpty()) {
-                    lines.addAll(existing.takeLast(MAX_LINES))
-                }
-            }
+            val file = File(dir, FILE_NAME)
+            logFile = file
+            seedRing(file)
+            startWriter()
             i("diag", "init pid=${Process.myPid()} process=$processLabel")
+        }
+    }
+
+    /** Bounded read so app start is not blocked by a multi-megabyte log file. */
+    private fun seedRing(file: File) {
+        runCatching {
+            if (!file.exists() || file.length() <= 0L) return@runCatching
+            val len = file.length()
+            val start = (len - SEED_BYTES).coerceAtLeast(0L)
+            val text = RandomAccessFile(file, "r").use { raf ->
+                raf.seek(start)
+                val buf = ByteArray((len - start).toInt())
+                val n = raf.read(buf)
+                if (n <= 0) "" else String(buf, 0, n, Charsets.UTF_8)
+            }
+            if (text.isEmpty()) return@runCatching
+            val body = if (start > 0L) text.substringAfter('\n', text) else text
+            synchronized(ringLock) {
+                if (ring.isNotEmpty()) return@synchronized
+                for (line in body.lineSequence()) {
+                    if (line.isEmpty()) continue
+                    ring.addLast(line)
+                }
+                while (ring.size > MAX_LINES) ring.removeFirst()
+            }
         }
     }
 
     @Synchronized
     fun clear() {
-        lines.clear()
+        synchronized(ringLock) {
+            ring.clear()
+            rateSuppressed = 0
+            rateCount = 0
+            rateWindowStart = 0L
+        }
+        pending.clear()
         runCatching {
-            logFile?.let { f ->
-                FileOutputStream(f, false).use { it.channel.truncate(0) }
-            }
+            logFile?.let { f -> RandomAccessFile(f, "rw").use { it.setLength(0) } }
         }
         i("diag", "log cleared")
     }
@@ -85,30 +150,44 @@ object DiagLog {
         }
     }
 
-    @Synchronized
+    /**
+     * Record one line. Never performs file IO on the calling thread, so it is
+     * safe from the libbox routing callback and from the Android main thread.
+     */
     private fun append(level: String, tag: String, msg: String) {
         // Cap huge payloads (full core JSON / domain lists) so the ring + UI stay responsive.
         val clipped =
             if (msg.length > 4000) msg.take(4000) + "…(+${msg.length - 4000} chars)" else msg
-        val line = "${timeFmt.format(Date())} $level/$tag[$processLabel]: $clipped"
-        lines.add(line)
-        while (lines.size > MAX_LINES) {
-            lines.removeAt(0)
-        }
-        runCatching {
-            val f = logFile ?: return@runCatching
-            RandomAccessFile(f, "rw").use { raf ->
-                var lock: FileLock? = null
-                try {
-                    lock = raf.channel.lock()
-                    raf.seek(raf.length())
-                    raf.write((line + "\n").toByteArray(Charsets.UTF_8))
-                } finally {
-                    runCatching { lock?.release() }
+        val now = System.currentTimeMillis()
+        val stamp = timeFmt.get()?.format(Date(now)) ?: "??:??:??.???"
+        val line = "$stamp $level/$tag[$processLabel]: $clipped"
+        val sampled = synchronized(ringLock) {
+            if (now - rateWindowStart >= 1000L) {
+                if (rateSuppressed > 0) {
+                    val note =
+                        "$stamp W/diag[$processLabel]: " +
+                            "$rateSuppressed lines dropped (rate limit)"
+                    rateSuppressed = 0
+                    pushLocked(note)
+                    enqueue(note)
                 }
+                rateWindowStart = now
+                rateCount = 0
             }
-            trimFile()
+            rateCount++
+            if (rateCount > MAX_LINES_PER_SECOND) {
+                rateSuppressed++
+                // Keep a sample so a burst is still greppable.
+                if (rateCount % 8 != 0) return@synchronized false
+            }
+            pushLocked(line)
+            true
         }
+        if (!sampled) {
+            dropped.incrementAndGet()
+            return
+        }
+        enqueue(line)
         when (level) {
             "E" -> android.util.Log.e(tag, msg)
             "W" -> android.util.Log.w(tag, msg)
@@ -117,34 +196,108 @@ object DiagLog {
         }
     }
 
-    private fun trimFile() {
-        val f = logFile ?: return
-        if (!f.exists() || f.length() < 2_000_000) return
-        val all = f.readLines()
-        if (all.size <= MAX_LINES) return
-        f.writeText(all.takeLast(MAX_LINES).joinToString("\n") + "\n")
+    private fun pushLocked(line: String) {
+        ring.addLast(line)
+        while (ring.size > MAX_LINES) ring.removeFirst()
     }
 
-    @Synchronized
+    private fun enqueue(line: String) {
+        // Nothing can be flushed until init() names the file; keep the ring only.
+        if (logFile == null) return
+        startWriter()
+        if (!pending.offer(line)) {
+            dropped.incrementAndGet()
+        }
+    }
+
+    private fun startWriter() {
+        if (writer != null) return
+        synchronized(writerLock) {
+            if (writer != null) return
+            writer = Thread({ writerLoop() }, "thujia-diag-writer").apply {
+                isDaemon = true
+                start()
+            }
+        }
+    }
+
+    private fun writerLoop() {
+        val batch = ArrayList<String>(128)
+        while (true) {
+            val first = try {
+                pending.take()
+            } catch (_: InterruptedException) {
+                continue
+            }
+            batch.clear()
+            batch.add(first)
+            pending.drainTo(batch, 127)
+            val f = logFile ?: continue
+            runCatching { writeBatch(f, batch) }
+        }
+    }
+
+    /**
+     * O_APPEND writes are atomic per call on POSIX, so several of our processes
+     * can append to the same file without a file lock (the old
+     * `FileChannel.lock()` serialised them and blocked the writer for the whole
+     * write, which is what stalled the UI thread).
+     */
+    private fun writeBatch(file: File, batch: List<String>) {
+        FileOutputStream(file, true).use { out ->
+            out.write(batch.joinToString("\n", postfix = "\n").toByteArray(Charsets.UTF_8))
+            out.flush()
+        }
+        if (file.length() > MAX_FILE_BYTES) trimFile(file)
+    }
+
+    private fun trimFile(file: File) {
+        val keep = MAX_FILE_BYTES / 2
+        val text = RandomAccessFile(file, "r").use { raf ->
+            val len = raf.length()
+            if (len <= keep) return
+            raf.seek(len - keep)
+            val buf = ByteArray(keep.toInt())
+            val n = raf.read(buf)
+            if (n <= 0) return
+            String(buf, 0, n, Charsets.UTF_8)
+        }
+        // Cut the (probably partial) first line.
+        val body = text.substringAfter('\n', text)
+        val tmp = File(file.parentFile, "${file.name}.${Process.myPid()}.tmp")
+        runCatching {
+            tmp.writeText(body + "\n")
+            if (!tmp.renameTo(file)) tmp.delete()
+        }.onFailure { tmp.delete() }
+    }
+
+    /**
+     * Bounded read (newest [SNAPSHOT_BYTES]) so callers — including the
+     * platform channel — never pay for the whole file.
+     */
     fun snapshot(): String {
         val f = logFile
-        val fromFile = runCatching {
+        val tail = runCatching {
             if (f == null || !f.exists()) return@runCatching ""
+            val len = f.length()
+            if (len <= 0L) return@runCatching ""
+            val start = (len - SNAPSHOT_BYTES).coerceAtLeast(0L)
             RandomAccessFile(f, "r").use { raf ->
-                var lock: FileLock? = null
-                try {
-                    lock = raf.channel.tryLock(0, Long.MAX_VALUE, true)
-                    val buf = ByteArray(raf.length().coerceAtMost(4_000_000L).toInt())
-                    raf.seek(0)
-                    val n = raf.read(buf)
-                    if (n <= 0) "" else String(buf, 0, n, Charsets.UTF_8)
-                } finally {
-                    runCatching { lock?.release() }
-                }
+                raf.seek(start)
+                val buf = ByteArray((len - start).toInt())
+                val n = raf.read(buf)
+                if (n <= 0) "" else String(buf, 0, n, Charsets.UTF_8)
             }
         }.getOrDefault("")
-        if (fromFile.isNotBlank()) return fromFile.trimEnd()
-        return lines.joinToString("\n")
+        if (tail.isNotBlank()) {
+            val body = if (tail.length >= SNAPSHOT_BYTES.toInt()) {
+                tail.substringAfter('\n', tail)
+            } else {
+                tail
+            }
+            return body.trimEnd()
+        }
+        return synchronized(ringLock) { ring.joinToString("\n") }
     }
 
     fun writeHeader(context: Context, extra: Map<String, String> = emptyMap()) {

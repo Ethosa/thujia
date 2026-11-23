@@ -122,18 +122,50 @@ class CountryCode {
   }
 
   /// True when [needle] appears in [haystack] as a whole word (not a substring).
+  ///
+  /// Plain scan instead of `RegExp` per dictionary entry: `fromName` used to
+  /// compile ~60 fresh patterns on every call, and it runs once per visible row
+  /// on every rebuild (`Profile.countryCode`).
   static bool _containsWord(String haystack, String needle) {
     if (needle.isEmpty) return false;
-    final escaped = RegExp.escape(needle);
-    return RegExp(
-      '(^|[^a-z0-9])$escaped([^a-z0-9]|\$)',
-      caseSensitive: false,
-    ).hasMatch(haystack);
+    var from = 0;
+    while (true) {
+      final i = haystack.indexOf(needle, from);
+      if (i < 0) return false;
+      final before = i == 0 ? -1 : haystack.codeUnitAt(i - 1);
+      final afterIdx = i + needle.length;
+      final after = afterIdx >= haystack.length
+          ? -1
+          : haystack.codeUnitAt(afterIdx);
+      if (!_isWordUnit(before) && !_isWordUnit(after)) return true;
+      from = i + 1;
+    }
   }
 
+  /// Lowercase a–z / 0–9 (the haystack is already lowercased).
+  static bool _isWordUnit(int c) =>
+      (c >= 0x30 && c <= 0x39) || (c >= 0x61 && c <= 0x7a);
+
+  static final _bracketIso = RegExp(r'[\[(]([A-Za-z]{2})[\])]');
+  static final _leadingIso = RegExp(r'^([A-Za-z]{2})(?:[\s\-_/|]|$)');
+  static final _gluedIso = RegExp(r'^([A-Za-z]{2})(?=[A-Za-z\d])');
+  static final _digitStart = RegExp(r'^\d');
+  static final _lowerStart = RegExp(r'[a-z]');
+
+  /// Memoised so repeated builds do not re-walk the name dictionaries.
+  static final _fromNameCache = <String, String?>{};
+
   static String? fromName(String name) {
-    final text = name.trim();
-    if (text.isEmpty) return null;
+    final key = name.trim();
+    if (key.isEmpty) return null;
+    if (_fromNameCache.containsKey(key)) return _fromNameCache[key];
+    final iso = _resolveName(key);
+    if (_fromNameCache.length >= 4096) _fromNameCache.clear();
+    _fromNameCache[key] = iso;
+    return iso;
+  }
+
+  static String? _resolveName(String text) {
 
     final fromFlag = isoFromFlagEmoji(text);
     if (fromFlag != null) return fromFlag;
@@ -142,7 +174,7 @@ class CountryCode {
       if (text.contains(e.key)) return e.value;
     }
 
-    final bracket = RegExp(r'[\[(]([A-Za-z]{2})[\])]').firstMatch(text);
+    final bracket = _bracketIso.firstMatch(text);
     if (bracket != null) {
       final code = bracket.group(1)!.toUpperCase();
       if (_validIso.contains(code)) return code;
@@ -158,21 +190,19 @@ class CountryCode {
     }
 
     // Leading token only: "NL Naive", "FI|foo" — not trailing "Singapore IN".
-    final leading = RegExp(
-      r'^([A-Za-z]{2})(?:[\s\-_/|]|$)',
-    ).firstMatch(text);
+    final leading = _leadingIso.firstMatch(text);
     if (leading != null) {
       final code = leading.group(1)!.toUpperCase();
       if (_validIso.contains(code)) return code;
     }
 
     // Glued titles: "NLNaive", "US01". Reject "BESTUS01" (no lowercase → not camel).
-    final glued = RegExp(r'^([A-Za-z]{2})(?=[A-Za-z\d])').firstMatch(text);
+    final glued = _gluedIso.firstMatch(text);
     if (glued != null) {
       final code = glued.group(1)!.toUpperCase();
       if (_validIso.contains(code)) {
         final rest = text.substring(2);
-        if (RegExp(r'^\d').hasMatch(rest) || RegExp(r'[a-z]').hasMatch(rest)) {
+        if (_digitStart.hasMatch(rest) || _lowerStart.hasMatch(rest)) {
           return code;
         }
       }
@@ -202,20 +232,49 @@ class CountryCode {
   }
 
   /// Title without embedded flag / leading ISO so UI can show one flag only.
+  static final _flagPairRe = RegExp(
+    r'[\u{1F1E6}-\u{1F1FF}]{2}',
+    unicode: true,
+  );
+  static final _leadingJunkRe = RegExp(r'^[\s\-_/|]+');
+  static const _isoSeparators = ' \t\n\r\f\v-_/|';
+
+  /// `DisplayLabels.node` runs this for every visible row on every rebuild;
+  /// memoise it instead of re-scanning ~50 emoji entries each time.
+  static final _displayTitleCache = <String, String>{};
+
   static String displayTitle(String name) {
+    final hit = _displayTitleCache[name];
+    if (hit != null) return hit;
+    final out = _displayTitleUncached(name);
+    if (_displayTitleCache.length >= 4096) _displayTitleCache.clear();
+    _displayTitleCache[name] = out;
+    return out;
+  }
+
+  static String _displayTitleUncached(String name) {
     var t = name.trim();
-    for (final e in _emojiToIso.keys) {
-      t = t.replaceAll(e, '');
+    // All bundled emoji keys are regional-indicator pairs, so one pass covers
+    // them; the per-key loop only guards against an exotic single key.
+    if (_flagPairRe.hasMatch(t)) {
+      for (final e in _emojiToIso.keys) {
+        if (t.contains(e)) t = t.replaceAll(e, '');
+      }
+      t = t.replaceAll(_flagPairRe, '');
     }
-    t = t.replaceAll(RegExp(r'[\u{1F1E6}-\u{1F1FF}]{2}', unicode: true), '');
-    t = t.replaceFirst(RegExp(r'^[\s\-_/|]+'), '');
+    t = t.replaceFirst(_leadingJunkRe, '');
     // Leading "NL ", "FI|" etc. when we already render a flag column.
     final iso = fromName(name);
-    if (iso != null) {
-      t = t.replaceFirst(
-        RegExp('^${RegExp.escape(iso)}(?:[\\s\\-_/|]+|\$)', caseSensitive: false),
-        '',
-      );
+    if (iso != null && t.length >= 2 && t.substring(0, 2).toUpperCase() == iso) {
+      if (t.length == 2) {
+        t = '';
+      } else if (_isoSeparators.contains(t[2])) {
+        var i = 2;
+        while (i < t.length && _isoSeparators.contains(t[i])) {
+          i++;
+        }
+        t = t.substring(i);
+      }
     }
     t = t.trim();
     return t.isEmpty ? name.trim() : t;
@@ -225,6 +284,14 @@ class CountryCode {
     final code = iso.toUpperCase();
     return (russian ? namesRu : namesEn)[code] ?? code;
   }
+
+  static final _sortedRu = namesRu.keys.toList()..sort();
+  static final _sortedEn = namesEn.keys.toList()..sort();
+
+  /// Cached, sorted ISO list for country pickers. Callers used to copy and sort
+  /// the whole table inside `build()`, i.e. on every notification.
+  static List<String> sortedCodes({required bool russian}) =>
+      russian ? _sortedRu : _sortedEn;
 }
 
 enum CountryLabelMode {

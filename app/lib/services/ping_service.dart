@@ -232,8 +232,9 @@ List<String> mergePingTestUrlCustom({
   required String candidate,
 }) {
   final url = normalizePingTestUrl(candidate);
-  if (kPingTestUrlPresets.contains(url))
+  if (kPingTestUrlPresets.contains(url)) {
     return sanitizePingTestUrlCustom(saved);
+  }
   final next = sanitizePingTestUrlCustom(saved);
   if (next.contains(url)) return next;
   return [...next, url];

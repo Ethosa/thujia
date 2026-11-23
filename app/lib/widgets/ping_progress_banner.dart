@@ -52,7 +52,7 @@ class PingProgressBanner extends StatelessWidget {
       t.dashPingProgress(done, total),
       t.pingProgressAlive(alive),
       elapsed,
-      if (etaText != null) etaText,
+      ?etaText,
       method,
       if (phase.isNotEmpty) phase,
     ];
@@ -107,12 +107,16 @@ class PingPendingMark extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      width: size,
-      height: size,
-      child: CircularProgressIndicator(
-        strokeWidth: 2,
-        color: Theme.of(context).colorScheme.primary,
+    // Every pending row shows one: keep each spinner repainting its own 14 px
+    // box instead of dirtying the whole row boundary 60 times a second.
+    return RepaintBoundary(
+      child: SizedBox(
+        width: size,
+        height: size,
+        child: CircularProgressIndicator(
+          strokeWidth: 2,
+          color: Theme.of(context).colorScheme.primary,
+        ),
       ),
     );
   }

@@ -158,7 +158,13 @@ Future<String?> _fetchPublicIp(Duration timeout, String route) async {
         .timeout(timeout);
     final res = await req.close().timeout(timeout);
     if (res.statusCode < 200 || res.statusCode >= 400) return null;
-    final body = (await res.transform(utf8.decoder).join()).trim();
+    // No unbounded body read: a stalled or slow-drip peer would keep the
+    // "checking exit IP" spinner alive forever.
+    final body = (await res
+            .transform(utf8.decoder)
+            .join()
+            .timeout(timeout))
+        .trim();
     if (body.isEmpty || body.length > 64) return null;
     if (body.contains(' ') || body.contains('<')) return null;
     return body;

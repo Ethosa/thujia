@@ -114,8 +114,14 @@ class ConnectTrace {
 
   bool get allDone => steps.every((s) => s.phase == ConnectStepPhase.done);
 
-  ConnectStepState step(ConnectStepId id) =>
-      steps.firstWhere((s) => s.id == id);
+  /// Never throws: panels and cores disagree about which steps exist, and a
+  /// missing id must not crash the connect panel.
+  ConnectStepState step(ConnectStepId id) {
+    for (final s in steps) {
+      if (s.id == id) return s;
+    }
+    return ConnectStepState(id: id, phase: ConnectStepPhase.pending);
+  }
 
   ConnectTrace addLog(ConnectLogLine log) {
     return ConnectTrace(

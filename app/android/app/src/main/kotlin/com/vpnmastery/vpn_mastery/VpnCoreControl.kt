@@ -244,6 +244,10 @@ object VpnCoreControl {
         wrapGen.incrementAndGet()
         val app = context.applicationContext
         stopByUser = byUser
+        // One process-table read for the whole sweep: every stopIsolated()
+        // used to ask ActivityManager again, and this runs on the caller's
+        // thread (the platform channel) on every connect and disconnect.
+        val running = runningProcessNames(app)
         if (keepCoreId != "singbox") {
             app.startService(
                 Intent(app, VpnMasteryService::class.java).apply {
@@ -253,7 +257,7 @@ object VpnCoreControl {
             )
         }
         if (keepCoreId != "amneziaWg") {
-            stopIsolated(app, ":awg", AwgVpnService::class.java, AwgVpnService.ACTION_STOP)
+            stopIsolated(app, ":awg", AwgVpnService::class.java, AwgVpnService.ACTION_STOP, running)
         }
         if (keepCoreId != "trusttunnel") {
             stopIsolated(
@@ -261,6 +265,7 @@ object VpnCoreControl {
                 ":tt",
                 TrustTunnelVpnService::class.java,
                 TrustTunnelVpnService.ACTION_STOP,
+                running,
             )
         }
         if (keepCoreId != "olcrtc") {
@@ -269,6 +274,7 @@ object VpnCoreControl {
                 ":olcrtc",
                 OlcrtcVpnService::class.java,
                 OlcrtcVpnService.ACTION_STOP,
+                running,
             )
         }
         if (keepCoreId != "mieru") {
@@ -277,6 +283,7 @@ object VpnCoreControl {
                 ":mieru",
                 MieruVpnService::class.java,
                 MieruVpnService.ACTION_STOP,
+                running,
             )
         }
         if (keepCoreId != "qwdtt") {
@@ -285,6 +292,7 @@ object VpnCoreControl {
                 ":qwdtt",
                 QwdttVpnService::class.java,
                 QwdttVpnService.ACTION_STOP,
+                running,
             )
         }
         if (keepCoreId != "csqtt") {
@@ -293,6 +301,7 @@ object VpnCoreControl {
                 ":csqtt",
                 CsqttVpnService::class.java,
                 CsqttVpnService.ACTION_STOP,
+                running,
             )
         }
         if (keepCoreId != "openflux") {
@@ -301,6 +310,7 @@ object VpnCoreControl {
                 ":openflux",
                 OpenfluxVpnService::class.java,
                 OpenfluxVpnService.ACTION_STOP,
+                running,
             )
         }
         if (keepCoreId != "mihomo") {
@@ -309,6 +319,7 @@ object VpnCoreControl {
                 ":mihomo",
                 MihomoVpnService::class.java,
                 MihomoVpnService.ACTION_STOP,
+                running,
             )
         }
         if (keepCoreId != "xray") {
@@ -317,6 +328,7 @@ object VpnCoreControl {
                 ":xray",
                 XrayVpnService::class.java,
                 XrayVpnService.ACTION_STOP,
+                running,
             )
         }
         VpnNotifications.cancelOthers(app, keepCoreId)
@@ -367,18 +379,30 @@ object VpnCoreControl {
         processSuffix: String,
         cls: Class<*>,
         stopAction: String,
+        running: Set<String>? = null,
     ) {
         val stopIntent = Intent(context, cls).apply {
             action = stopAction
             if (stopByUser) putExtra(VpnNotifications.EXTRA_USER_STOP, true)
         }
-        if (isolatedProcessRunning(context, processSuffix)) {
+        val up = running?.contains("${context.packageName}$processSuffix")
+            ?: isolatedProcessRunning(context, processSuffix)
+        if (up) {
             DiagLog.i("VpnCore", "STOP $processSuffix")
             context.startService(stopIntent)
         } else {
             DiagLog.i("VpnCore", "stopService $processSuffix (process not listed)")
         }
         context.stopService(Intent(context, cls))
+    }
+
+    /** Null when ActivityManager is unavailable — callers then fall back per process. */
+    private fun runningProcessNames(context: Context): Set<String>? = try {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        am.runningAppProcesses?.mapTo(HashSet()) { it.processName }
+    } catch (t: Throwable) {
+        DiagLog.w("VpnCore", "process list failed: ${t.message}")
+        null
     }
 
     private fun isolatedProcessRunning(context: Context, processSuffix: String): Boolean {

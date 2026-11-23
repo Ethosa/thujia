@@ -63,8 +63,7 @@ Map<String, List<ReserveNode>> decodeReserve(String? raw) {
       for (final entry in value.entries)
         if (entry.value is List)
           '${entry.key}': [
-            for (final item in entry.value as List)
-              if (ReserveNode.fromJson(item) case final node?) node,
+            for (final item in entry.value as List) ?ReserveNode.fromJson(item),
           ],
     };
   } catch (_) { return {}; }

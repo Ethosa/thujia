@@ -220,6 +220,9 @@ class AppState extends ChangeNotifier {
   bool get showServerSpeedColumn => !simpleServerList && measureServerSpeed;
   bool compactMode = false;
 
+  /// Dense (IDE-like) spacing everywhere. Off = comfortable, roomier.
+  bool denseUi = true;
+
   /// Home list: flag, name, ping — no protocol chips or speed.
   bool simpleServerList = false;
 
@@ -285,9 +288,19 @@ class AppState extends ChangeNotifier {
   var _selectGen = 0;
   var _pingGen = 0;
 
+  /// Guards [disconnect] against re-entry from the status stream.
+  var _disconnecting = false;
+
   /// Bumped on every tunnel route change. In-flight probes from an older
   /// epoch are discarded instead of stored as timeouts.
   var _pingRouteEpoch = 0;
+
+  /// Retry waves allowed for one ping run. Every retry loop below is driven by
+  /// "the result was stale, try again"; on a flapping tunnel the route epoch
+  /// changes on every pass, so an uncapped loop retried the same nodes forever
+  /// and left `pinging == true` — Ping button disabled, banner ticking until
+  /// the app was restarted.
+  static const _kMaxPingRetryWaves = 3;
 
   /// Non-zero while connect/disconnect is moving routes. Matches [_pingRouteEpoch].
   var _pingRoutePausedEpoch = 0;
@@ -311,6 +324,10 @@ class AppState extends ChangeNotifier {
 
   /// True after [load] finishes. Tests leave this true; [main] clears it.
   var ready = true;
+
+  /// False when prefs could not be read. Saving then would write defaults over
+  /// the user's real settings, so persistence stays off until a good load.
+  var _prefsLoaded = true;
 
   /// Live TUN totals / rates (updated ~1 Hz while connected).
   /// Listen here — do not wait for [notifyListeners].
@@ -540,8 +557,9 @@ class AppState extends ChangeNotifier {
   }
 
   String protocolFilterSummary(AppStrings t) {
-    if (protocolFilterMode == ProtocolFilterMode.any)
+    if (protocolFilterMode == ProtocolFilterMode.any) {
       return t.protocolFilterAny;
+    }
     final names = protocolSelection.map((e) => e.label).toList()..sort();
     final joined = names.join(', ');
     if (protocolFilterMode == ProtocolFilterMode.only) {
@@ -570,10 +588,37 @@ class AppState extends ChangeNotifier {
   List<String>? _countriesCache;
   List<ProxyProtocol>? _protocolsCache;
 
+  var _notifyScheduled = false;
+  var _disposed = false;
+
+  /// Coalesce listener bursts into one rebuild.
+  ///
+  /// Setters and status transitions routinely notify two or three times in a
+  /// row (set field → `notifyListeners` → `_saveSoon` → `notifyListeners`), and
+  /// every one of them rebuilt the whole screen through [AppStateScope]. One
+  /// microtask per burst keeps the same semantics with a fraction of the work.
+  @override
+  void notifyListeners() {
+    if (_disposed || _notifyScheduled) return;
+    _notifyScheduled = true;
+    scheduleMicrotask(() {
+      _notifyScheduled = false;
+      // `hasListeners` asserts "not disposed" in debug builds, so use our flag.
+      if (_disposed) return;
+      super.notifyListeners();
+    });
+  }
+
   void _invalidateProfileViews() {
     _visibleCache = null;
     _countriesCache = null;
     _protocolsCache = null;
+  }
+
+  /// Ping-only changes reorder the list but never change the country or
+  /// protocol sets, so they must not throw those caches away on every tick.
+  void _invalidatePingViews() {
+    _visibleCache = null;
   }
 
   Subscription? get activeSubscription {
@@ -624,6 +669,10 @@ class AppState extends ChangeNotifier {
   List<Profile> get visibleProfiles {
     final hit = _visibleCache;
     if (hit != null) return hit;
+    // One clock read for the whole pass: `displayPing` otherwise called
+    // `DateTime.now()` twice per sort comparison.
+    final now = DateTime.now();
+    int? ping(String id) => displayPing(id, now: now);
     var list = List<Profile>.from(profiles);
     final filter = countryFilter;
     if (filter != null && filter.isNotEmpty) {
@@ -637,25 +686,25 @@ class AppState extends ChangeNotifier {
         break;
       case LatencyFilter.lt100:
         list = list.where((p) {
-          final ms = displayPing(p.id);
+          final ms = ping(p.id);
           return ms != null && ms < 100;
         }).toList();
       case LatencyFilter.lt200:
         list = list.where((p) {
-          final ms = displayPing(p.id);
+          final ms = ping(p.id);
           return ms != null && ms < 200;
         }).toList();
       case LatencyFilter.lt300:
         list = list.where((p) {
-          final ms = displayPing(p.id);
+          final ms = ping(p.id);
           return ms != null && ms < 300;
         }).toList();
       case LatencyFilter.alive:
-        list = list.where((p) => displayPing(p.id) != null).toList();
+        list = list.where((p) => ping(p.id) != null).toList();
       case LatencyFilter.dead:
-        list = list.where((p) => displayPing(p.id) == null).toList();
+        list = list.where((p) => ping(p.id) == null).toList();
     }
-    return _visibleCache = _sortProfiles(list);
+    return _visibleCache = _sortProfiles(list, now: now);
   }
 
   /// Nodes for a home pager page. Filters apply only to the active subscription.
@@ -664,7 +713,7 @@ class AppState extends ChangeNotifier {
     return _sortProfiles(List<Profile>.from(sub.profiles));
   }
 
-  List<Profile> _sortProfiles(List<Profile> list) {
+  List<Profile> _sortProfiles(List<Profile> list, {DateTime? now}) {
     switch (sortMode) {
       case ServerSortMode.subscription:
         break;
@@ -677,17 +726,26 @@ class AppState extends ChangeNotifier {
           return a.name.compareTo(b.name);
         });
       case ServerSortMode.ping:
+        // Snapshot pings before sorting: a comparator must not re-read state.
+        final stamp = now ?? DateTime.now();
+        final ms = <String, int?>{
+          for (final p in list) p.id: displayPing(p.id, now: stamp),
+        };
         list.sort((a, b) {
-          final pa = displayPing(a.id);
-          final pb = displayPing(b.id);
+          final pa = ms[a.id];
+          final pb = ms[b.id];
           if (pa == null && pb == null) return a.name.compareTo(b.name);
           if (pa == null) return 1;
           if (pb == null) return -1;
           return pa.compareTo(pb);
         });
       case ServerSortMode.priority:
+        final stamp = now ?? DateTime.now();
         final points = <String, int?>{
           for (final p in list) p.id: smartPriorityOf(p)?.total,
+        };
+        final ms = <String, int?>{
+          for (final p in list) p.id: displayPing(p.id, now: stamp),
         };
         list.sort((a, b) {
           final pa = points[a.id];
@@ -697,8 +755,8 @@ class AppState extends ChangeNotifier {
           if (pb == null) return -1;
           final byScore = pb.compareTo(pa);
           if (byScore != 0) return byScore;
-          final pingA = displayPing(a.id) ?? 999999;
-          final pingB = displayPing(b.id) ?? 999999;
+          final pingA = ms[a.id] ?? 999999;
+          final pingB = ms[b.id] ?? 999999;
           return pingA.compareTo(pingB);
         });
     }
@@ -715,7 +773,51 @@ class AppState extends ChangeNotifier {
     return [...pinned, ...rest];
   }
 
+  /// Reads prefs and the native status. Never leaves [ready] false: a throw
+  /// here used to leave `HomePage` on a spinner forever (the whole app looked
+  /// frozen), because `main()` fires this without awaiting it.
   Future<void> load() async {
+    try {
+      await _loadPrefs();
+    } catch (e, st) {
+      debugPrint('AppState.load failed: $e\n$st');
+      // Do not let the first autosave replace the stored settings with defaults.
+      _prefsLoaded = false;
+      unawaited(
+        _bridge.appendDiagLog(
+          tag: 'state',
+          level: 'E',
+          message: 'load failed: $e',
+        ),
+      );
+    } finally {
+      try {
+        _finishLoad();
+      } catch (e) {
+        debugPrint('AppState.load cleanup failed: $e');
+      }
+      ready = true;
+      notifyListeners();
+    }
+  }
+
+  /// Timers + first-run work, split out so [load] can always reach [ready].
+  void _finishLoad() {
+    _syncAutoPingTimer();
+    _syncSubRefreshTimer();
+    // Catch up on stale subscriptions once launch auto-connect has settled.
+    _subCatchUpTimer?.cancel();
+    _subCatchUpTimer = Timer(const Duration(seconds: 30), () {
+      unawaited(_maybeRefreshSubscriptions());
+    });
+
+    if (!_booted) {
+      _booted = true;
+      unawaited(_afterBoot());
+    }
+  }
+
+  Future<void> _loadPrefs() async {
     await LocalProxyAuth.load();
     final prefs = await SharedPreferences.getInstance();
     smartConnect = prefs.getBool('smartConnect') ?? false;
@@ -803,6 +905,7 @@ class AppState extends ChangeNotifier {
     );
     measureServerSpeed = prefs.getBool('measureServerSpeed') ?? false;
     compactMode = prefs.getBool('compactMode') ?? false;
+    denseUi = prefs.getBool('uiDense') ?? true;
     simpleServerList = prefs.getBool('simpleServerList') ?? false;
     gridServerList = prefs.getBool('gridServerList') ?? false;
     appThemeMode = AppThemeMode.fromPrefs(prefs.getString('appThemeMode'));
@@ -942,22 +1045,10 @@ class AppState extends ChangeNotifier {
     _fixSelection();
     _capturePrefSnap();
 
+    // Idempotent: a second load() must not stack a second status listener.
+    await _statusSub?.cancel();
     _statusSub = _bridge.statusStream.listen(_onStatus);
     _onStatus(await _bridge.status());
-    ready = true;
-    notifyListeners();
-    _syncAutoPingTimer();
-    _syncSubRefreshTimer();
-    // Catch up on stale subscriptions once launch auto-connect has settled.
-    _subCatchUpTimer?.cancel();
-    _subCatchUpTimer = Timer(const Duration(seconds: 30), () {
-      unawaited(_maybeRefreshSubscriptions());
-    });
-
-    if (!_booted) {
-      _booted = true;
-      unawaited(_afterBoot());
-    }
   }
 
   Future<void> _migrateLegacy(SharedPreferences prefs) async {
@@ -1037,6 +1128,12 @@ class AppState extends ChangeNotifier {
   Timer? _saveDebounce;
   final Map<String, Object?> _prefSnap = {};
 
+  /// One writer at a time. `_save()` walks ~90 platform-channel calls; two
+  /// overlapping runs (debounce + a direct `await _save()`) doubled that
+  /// traffic and made the UI stutter right after every toggle.
+  var _saving = false;
+  var _saveAgain = false;
+
   void _prunePingCache() {
     final ids = <String>{
       for (final s in subscriptions)
@@ -1057,6 +1154,30 @@ class AppState extends ChangeNotifier {
   void _saveSoon() {
     _saveDebounce?.cancel();
     _saveDebounce = Timer(const Duration(milliseconds: 160), () {
+      unawaited(_save());
+    });
+  }
+
+  /// Persist right now. Android freezes the process in the background, and a
+  /// pending debounce timer never fires there — so a setting changed just
+  /// before the user leaves the app used to be lost.
+  Future<void> flushSaves() async {
+    _saveDebounce?.cancel();
+    _saveDebounce = null;
+    _savePingsDebounce?.cancel();
+    _savePingsDebounce = null;
+    await _save();
+  }
+
+  Timer? _savePingsDebounce;
+
+  /// Ping results arrive by the hundred during a burst. SharedPreferences
+  /// rewrites its whole file per `setString`, so a 160 ms debounce meant ~6
+  /// full preference rewrites per second. The ping cache is only a nicety
+  /// after restart: persist it at a calmer rate and at the end of the batch.
+  void _savePingsSoon() {
+    _savePingsDebounce?.cancel();
+    _savePingsDebounce = Timer(const Duration(milliseconds: 1500), () {
       unawaited(_save());
     });
   }
@@ -1085,6 +1206,7 @@ class AppState extends ChangeNotifier {
         'autoPingInterval': autoPingInterval.prefsValue,
         'measureServerSpeed': measureServerSpeed,
         'compactMode': compactMode,
+        'uiDense': denseUi,
         'simpleServerList': simpleServerList,
         'gridServerList': gridServerList,
         'appThemeMode': appThemeMode.prefsValue,
@@ -1165,7 +1287,6 @@ class AppState extends ChangeNotifier {
     Object? value,
   ) async {
     if (_samePref(_prefSnap[key], value)) return;
-    _prefSnap[key] = value is List<String> ? List<String>.from(value) : value;
     switch (value) {
       case null:
         await prefs.remove(key);
@@ -1178,29 +1299,58 @@ class AppState extends ChangeNotifier {
       case List<String> l:
         await prefs.setStringList(key, l);
     }
+    // Remember only what actually reached the disk: a failed write must be
+    // retried on the next save instead of being treated as already stored.
+    _prefSnap[key] = value is List<String> ? List<String>.from(value) : value;
   }
 
   Future<void> _save() async {
+    if (!_prefsLoaded) return;
+    if (_saving) {
+      _saveAgain = true;
+      return;
+    }
+    _saving = true;
+    try {
+      await _writePrefs();
+    } catch (e, st) {
+      debugPrint('AppState._save failed: $e\n$st');
+    } finally {
+      _saving = false;
+      if (_saveAgain) {
+        _saveAgain = false;
+        _saveSoon();
+      }
+    }
+  }
+
+  Future<void> _writePrefs() async {
     final prefs = await SharedPreferences.getInstance();
     await _putPref(prefs, 'smartConnect', smartConnect);
-    if (smartCountryMode != null)
-      await prefs.setString('smartCountryMode', smartCountryMode!.name);
-    await prefs.setStringList('smartCountries', smartCountries.toList());
-    await prefs.setStringList(
-      'smartBlockedProfileIds', smartBlockedProfileIds.toList());
+    if (smartCountryMode != null) {
+      await _putPref(prefs, 'smartCountryMode', smartCountryMode!.name);
+    }
+    // Everything below used to bypass `_putPref`, so every save (each ping
+    // result, each toggle) rewrote ~90 keys, including re-encoding smart stats
+    // to JSON. Only changed values are written now.
+    await _putPref(prefs, 'smartCountries', smartCountries.toList());
+    await _putPref(
+      prefs,
+      'smartBlockedProfileIds',
+      smartBlockedProfileIds.toList(),
+    );
     await _putPref(prefs, 'smartFavoriteCountry', smartFavoriteCountry);
     await _putPref(
       prefs,
       'smartPreferredProtocol',
       smartPreferredProtocol?.name,
     );
-    await prefs.setBool('smartAnalyzeApps', smartAnalyzeApps);
-    await prefs.setBool('smartSwitchForActivity', smartSwitchForActivity);
-    await prefs.setBool('smartShowPriority', smartShowPriority);
-    await prefs.setString('smartStats', jsonEncode(_smartStats));
-    await prefs.setString('smartAppStats', jsonEncode(_smartAppStats));
-    if (_lastSmartApp != null)
-      await prefs.setString('lastSmartApp', _lastSmartApp!);
+    await _putPref(prefs, 'smartAnalyzeApps', smartAnalyzeApps);
+    await _putPref(prefs, 'smartSwitchForActivity', smartSwitchForActivity);
+    await _putPref(prefs, 'smartShowPriority', smartShowPriority);
+    await _putPref(prefs, 'smartStats', jsonEncode(_smartStats));
+    await _putPref(prefs, 'smartAppStats', jsonEncode(_smartAppStats));
+    await _putPref(prefs, 'lastSmartApp', _lastSmartApp);
     await _putPref(prefs, 'smartConnectOnLaunch', smartConnectOnLaunch);
     await _putPref(
       prefs,
@@ -1229,6 +1379,7 @@ class AppState extends ChangeNotifier {
     await _putPref(prefs, 'autoPingInterval', autoPingInterval.prefsValue);
     await _putPref(prefs, 'measureServerSpeed', measureServerSpeed);
     await _putPref(prefs, 'compactMode', compactMode);
+    await _putPref(prefs, 'uiDense', denseUi);
     await _putPref(prefs, 'simpleServerList', simpleServerList);
     await _putPref(prefs, 'gridServerList', gridServerList);
     await _putPref(prefs, 'appThemeMode', appThemeMode.prefsValue);
@@ -1300,11 +1451,11 @@ class AppState extends ChangeNotifier {
     await _putPref(prefs, 'latencyFilter', latencyFilter.prefsValue);
     await _putPref(prefs, 'countryLabelMode', countryLabelMode.prefsValue);
     if (_subsDirty) {
-      _subsDirty = false;
       await prefs.setString(
         'subscriptionsJson',
         jsonEncode(subscriptions.map((e) => e.toJson()).toList()),
       );
+      _subsDirty = false;
     }
     await _putPref(prefs, 'activeSubscriptionId', activeSubscriptionId);
     await _putPref(prefs, 'selectedProfileId', selectedProfileId);
@@ -1635,7 +1786,15 @@ class AppState extends ChangeNotifier {
       _maybeSwitchForActivity(now, nextRx + nextTx);
       _sampleSmartAlternatives(now, nextRx + nextTx);
       _syncNotification();
-    } catch (_) {}
+    } catch (e) {
+      // Never let a poll throw into the timer, but leave a trace: a silently
+      // dead traffic poll looks exactly like a frozen dashboard.
+      unawaited(_bridge.appendDiagLog(
+        tag: 'traffic',
+        level: 'W',
+        message: 'poll failed: $e',
+      ));
+    }
   }
 
   void _sampleSmartAlternatives(DateTime now, int bytesPerSecond) {
@@ -1674,8 +1833,9 @@ class AppState extends ChangeNotifier {
         smartCountryMode == null ||
         vpnStatus != VpnUiStatus.connected ||
         !_wantTunnel ||
-        _smartRetrying)
+        _smartRetrying) {
       return;
+    }
     if (bytesPerSecond >= 256 * 1024) return;
     final current = selectedProfile;
     if (current == null) return;
@@ -2292,8 +2452,9 @@ class AppState extends ChangeNotifier {
     if (smartCountryMode == null ||
         isSmartBlocked(profile) ||
         !smartCandidateAllowed(profile, smartCountryMode, smartCountries,
-            smartBlockedProfileIds))
+            smartBlockedProfileIds)) {
       return null;
+    }
     final ping = displayPing(profile.id);
     return smartPriorityFor(
       profile: profile,
@@ -2471,7 +2632,13 @@ class AppState extends ChangeNotifier {
       }
       try {
         await refreshSubscription(s.id);
-      } catch (_) {}
+      } catch (e) {
+        unawaited(_bridge.appendDiagLog(
+          tag: 'subs',
+          level: 'W',
+          message: 'auto refresh failed: $e',
+        ));
+      }
     }
   }
 
@@ -2681,10 +2848,21 @@ class AppState extends ChangeNotifier {
     _saveSoon();
   }
 
+  /// True while the Flutter UI is on screen (see [setAppForeground]).
+  var _appForeground = true;
+
+  /// Called from the lifecycle observer. Background auto-pinging was pure
+  /// battery drain: the results were never on screen.
+  void setAppForeground(bool foreground) {
+    if (_appForeground == foreground) return;
+    _appForeground = foreground;
+    _syncAutoPingTimer();
+  }
+
   void _syncAutoPingTimer() {
     _autoPingTimer?.cancel();
     _autoPingTimer = null;
-    if (!autoPing) return;
+    if (!autoPing || !_appForeground) return;
     _autoPingTimer = Timer.periodic(autoPingInterval.duration, (_) {
       if (!autoPing || pinging || measuringSpeed) return;
       if (vpnStatus == VpnUiStatus.connecting ||
@@ -2714,6 +2892,13 @@ class AppState extends ChangeNotifier {
 
   Future<void> setCompactMode(bool v) async {
     compactMode = v;
+    notifyListeners();
+    _saveSoon();
+  }
+
+  Future<void> setDenseUi(bool v) async {
+    if (denseUi == v) return;
+    denseUi = v;
     notifyListeners();
     _saveSoon();
   }
@@ -3323,10 +3508,15 @@ class AppState extends ChangeNotifier {
     return liveSocksPort(core, profile);
   }
 
+  final _refreshing = <String>{};
+
   Future<void> refreshSubscription(String id) async {
     final sub = subscriptions.where((s) => s.id == id).firstOrNull;
     if (sub == null) return;
     if (sub.isLocal) return;
+    // Double-tap on "refresh" used to fetch the same subscription twice and
+    // race the two results into the list.
+    if (!_refreshing.add(id)) return;
     busy = true;
     notifyListeners();
     try {
@@ -3348,6 +3538,7 @@ class AppState extends ChangeNotifier {
       _markSubsDirty();
       await _save();
     } finally {
+      _refreshing.remove(id);
       busy = false;
       notifyListeners();
     }
@@ -3441,12 +3632,19 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Files above this size are parsed/decoded off the UI isolate. Isolate
+  /// startup costs ~10-30 ms on ARM, so small payloads stay inline.
+  static const _kParseIsolateBytes = 48 * 1024;
+
   Future<int> importShareLinks(
     String raw, {
     String? name,
     String? intoId,
   }) async {
-    final parsed = SubscriptionParser.parse(raw);
+    // A pasted 1000-link list is CPU-bound; keep the frame pump alive.
+    final parsed = raw.length > _kParseIsolateBytes
+        ? await compute(_parseLinksIsolate, raw)
+        : SubscriptionParser.parse(raw);
     if (parsed.isEmpty) throw Exception(t.noNodes);
     busy = true;
     notifyListeners();
@@ -3625,7 +3823,16 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> _waitPingRouteClear(int gen) async {
+    final sw = Stopwatch()..start();
     while (gen == _pingGen && _pingRoutePaused && (pinging || measuringSpeed)) {
+      // A route change whose resume never arrived (throw inside the unawaited
+      // pause, cancelled reconnect) used to park this loop forever: `pinging`
+      // stayed true, the Ping button stayed disabled and the progress banner
+      // ticked until the app was restarted.
+      if (sw.elapsed > const Duration(seconds: 20)) {
+        _pingRoutePausedEpoch = 0;
+        break;
+      }
       await Future<void>.delayed(const Duration(milliseconds: 40));
     }
   }
@@ -3940,6 +4147,7 @@ class AppState extends ChangeNotifier {
       } else {
         _setPingPhase(PingProgressPhase.tcp);
         var pendingTcp = List<Profile>.from(targets);
+        var tcpWaves = 0;
         while (pendingTcp.isNotEmpty) {
           await _waitPingRouteClear(gen);
           if (gen != _pingGen || (!pinging && !measuringSpeed)) break;
@@ -3962,6 +4170,7 @@ class AppState extends ChangeNotifier {
             },
           );
           if (gen != _pingGen || retry.isEmpty) break;
+          if (++tcpWaves > _kMaxPingRetryWaves) break;
           pendingTcp = retry;
         }
       }
@@ -4012,7 +4221,7 @@ class AppState extends ChangeNotifier {
       'vpnStatus=${vpnStatus.name} activeCore=${activeCore?.wireName ?? '-'} '
           'pref=${corePreference.name} smart=$smartConnect '
           'protoFilter=${protocolFilterMode.name} '
-          'protoSel=${_protocolSelectionNames}',
+          'protoSel=$_protocolSelectionNames',
       'pingMethod=${pingMethod.name} pinging=$pinging '
           'alive=${pings.values.where((e) => e != null).length}/'
           '${profiles.length} launchPolicy=${launchConnectPolicy.name}',
@@ -4033,7 +4242,7 @@ class AppState extends ChangeNotifier {
   void _schedulePingUi() {
     _pingUiTimer ??= Timer(const Duration(milliseconds: 120), () {
       _pingUiTimer = null;
-      _invalidateProfileViews();
+      _invalidatePingViews();
       notifyListeners();
     });
   }
@@ -4063,7 +4272,7 @@ class AppState extends ChangeNotifier {
       _syncNotification();
     }
     _schedulePingUi();
-    _saveSoon();
+    _savePingsSoon();
   }
 
   void _finalizePingBatch(int gen) {
@@ -4077,7 +4286,7 @@ class AppState extends ChangeNotifier {
       }
     }
     pingPendingIds = const {};
-    _invalidateProfileViews();
+    _invalidatePingViews();
     notifyListeners();
     _saveSoon();
   }
@@ -4120,13 +4329,33 @@ class AppState extends ChangeNotifier {
           'mihomo=${mihomo.length}',
     );
 
+    /// Bounded fan-out over the host-ping workers. `endpointPing` waits out a
+    /// full connect timeout per dead node, so running it in a plain `for` loop
+    /// made one unreachable subscription look like a frozen ping.
+    Future<void> runHostPool(
+      int count,
+      Future<void> Function(int index) body,
+    ) async {
+      if (count <= 0) return;
+      final n = kPingHostWorkers.clamp(1, count);
+      var next = 0;
+      Future<void> worker() async {
+        while (true) {
+          final i = next++;
+          if (i >= count) return;
+          await body(i);
+        }
+      }
+
+      await Future.wait([for (var i = 0; i < n; i++) worker()]);
+    }
+
     Future<void> runBatched(
       VpnCoreId probeEngine,
       List<Profile> group, {
       required int basePort,
       required int chunkSize,
-    }) async {
-      if (group.isEmpty) return;
+    }) async {      if (group.isEmpty) return;
       final engineWire = switch (probeEngine) {
         VpnCoreId.xray => 'xray',
         VpnCoreId.mihomo => 'mihomo',
@@ -4304,6 +4533,7 @@ class AppState extends ChangeNotifier {
           ? kPingThroughParallelChunksInteractive
           : kPingThroughParallelChunksBackground;
       var offset = 0;
+      var waves = 0;
       while (offset < group.length) {
         await _waitPingRouteClear(gen);
         if (!pinging && !measuringSpeed) return;
@@ -4322,7 +4552,11 @@ class AppState extends ChangeNotifier {
             probeChunk(wave[i], listenBase: bases[i]),
         ]);
         if (outcomes.any((o) => o == _ProbeChunkOutcome.aborted)) return;
-        if (outcomes.any((o) => o == _ProbeChunkOutcome.stale)) continue;
+        if (outcomes.any((o) => o == _ProbeChunkOutcome.stale)) {
+          if (++waves > _kMaxPingRetryWaves) return;
+          continue;
+        }
+        waves = 0;
         offset = cursor;
       }
     }
@@ -4340,6 +4574,7 @@ class AppState extends ChangeNotifier {
         _ => PingProgressPhase.singbox,
       });
       var pending = List<Profile>.from(group);
+      var waves = 0;
       while (pending.isNotEmpty) {
         await _waitPingRouteClear(gen);
         if (!pinging && !measuringSpeed) return;
@@ -4398,6 +4633,7 @@ class AppState extends ChangeNotifier {
         await Future.wait([for (var w = 0; w < n; w++) worker(w)]);
         if (gen != _pingGen) return;
         if (retry.isEmpty) return;
+        if (++waves > _kMaxPingRetryWaves) return;
         pending = List<Profile>.from(retry);
       }
     }
@@ -4466,9 +4702,9 @@ class AppState extends ChangeNotifier {
 
     Future<void> runVanillaWgGroup(List<Profile> group) async {
       if (group.isEmpty) return;
-      _setPingPhase(PingProgressPhase.wireguard);
-      final n = throughWorkers.clamp(1, kPingThroughWorkersInteractive);
+      _setPingPhase(PingProgressPhase.wireguard);      final n = throughWorkers.clamp(1, kPingThroughWorkersInteractive);
       var offset = 0;
+      var waves = 0;
       while (offset < group.length) {
         await _waitPingRouteClear(gen);
         if (!pinging && !measuringSpeed) return;
@@ -4500,6 +4736,10 @@ class AppState extends ChangeNotifier {
           );
           if (!_acceptPingProbe(gen, epoch)) continue;
           var chunkOk = true;
+          // WireGuard nodes that lost the batch probe fall back to ICMP/TCP.
+          // Doing that inline, one node at a time, meant a dead subscription
+          // paid a full connect timeout per node before the wave could end.
+          final fallback = <(Profile, ThroughProbeResult)>[];
           for (var i = 0; i < chunk.length; i++) {
             final r = i < results.length
                 ? results[i]
@@ -4507,29 +4747,44 @@ class AppState extends ChangeNotifier {
             if (r.latencyMs != null) {
               _applyThroughResult(chunk[i].id, r);
             } else {
-              final ms = await _ping.endpointPing(chunk[i]);
-              if (!_acceptPingProbe(gen, epoch)) {
-                chunkOk = false;
-                break;
-              }
-              if (ms != null) {
-                _applyHostPing(chunk[i].id, ms);
-              } else {
-                _applyThroughResult(chunk[i].id, r);
-              }
+              fallback.add((chunk[i], r));
             }
           }
+          await runHostPool(fallback.length, (i) async {
+            if (!_acceptPingProbe(gen, epoch)) {
+              chunkOk = false;
+              return;
+            }
+            final (profile, r) = fallback[i];
+            final ms = await _ping.endpointPing(profile);
+            if (!_acceptPingProbe(gen, epoch)) {
+              chunkOk = false;
+              return;
+            }
+            if (ms != null) {
+              _applyHostPing(profile.id, ms);
+            } else {
+              _applyThroughResult(profile.id, r);
+            }
+          });
           if (chunkOk) applied = true;
         } catch (_) {
           if (!_acceptPingProbe(gen, epoch)) continue;
-          for (final p in chunk) {
+          await runHostPool(chunk.length, (i) async {
+            if (!_acceptPingProbe(gen, epoch)) return;
+            final p = chunk[i];
             final ms = await _ping.endpointPing(p);
-            if (!_acceptPingProbe(gen, epoch)) break;
+            if (!_acceptPingProbe(gen, epoch)) return;
             _applyHostPing(p.id, ms);
-          }
+          });
           if (_acceptPingProbe(gen, epoch)) applied = true;
         }
-        if (applied) offset = end;
+        if (applied) {
+          waves = 0;
+          offset = end;
+        } else if (++waves > _kMaxPingRetryWaves) {
+          return;
+        }
       }
     }
 
@@ -4537,6 +4792,7 @@ class AppState extends ChangeNotifier {
       if (group.isEmpty) return;
       _setPingPhase(PingProgressPhase.host);
       var pending = List<Profile>.from(group);
+      var waves = 0;
       while (pending.isNotEmpty) {
         await _waitPingRouteClear(gen);
         if (!pinging && !measuringSpeed) return;
@@ -4574,6 +4830,7 @@ class AppState extends ChangeNotifier {
         await Future.wait([for (var i = 0; i < n; i++) worker()]);
         if (gen != _pingGen) return;
         if (retry.isEmpty) return;
+        if (++waves > _kMaxPingRetryWaves) return;
         pending = List<Profile>.from(retry);
       }
     }
@@ -4582,6 +4839,7 @@ class AppState extends ChangeNotifier {
       if (group.isEmpty) return;
       _setPingPhase(PingProgressPhase.socks);
       var pending = List<Profile>.from(group);
+      var waves = 0;
       while (pending.isNotEmpty) {
         await _waitPingRouteClear(gen);
         if (!pinging && !measuringSpeed) return;
@@ -4615,6 +4873,7 @@ class AppState extends ChangeNotifier {
         }
         if (gen != _pingGen) return;
         if (retry.isEmpty) return;
+        if (++waves > _kMaxPingRetryWaves) return;
         pending = List<Profile>.from(retry);
       }
     }
@@ -4623,6 +4882,22 @@ class AppState extends ChangeNotifier {
       if (group.isEmpty) return;
       _setPingPhase(PingProgressPhase.awg);
       var index = 0;
+      var staleRetries = 0;
+      // True when this node's result is stale and the loop must `continue`.
+      // Without the cap a flapping tunnel (new route epoch every pass) retried
+      // the same node forever and the ping run never finished.
+      bool staleSkip(int epoch) {
+        if (_acceptPingProbe(gen, epoch)) {
+          staleRetries = 0;
+          return false;
+        }
+        if (++staleRetries > _kMaxPingRetryWaves) {
+          staleRetries = 0;
+          index++;
+        }
+        return true;
+      }
+
       while (index < group.length) {
         await _waitPingRouteClear(gen);
         if (!pinging && !measuringSpeed) return;
@@ -4644,14 +4919,14 @@ class AppState extends ChangeNotifier {
               measureLatency: true,
               useLiveInbound: true,
             );
-            if (!_acceptPingProbe(gen, epoch)) continue;
+            if (staleSkip(epoch)) continue;
             _applyThroughResult(p.id, result);
             index++;
             continue;
           }
           if (vpnStatus == VpnUiStatus.connected) {
             final ms = await _ping.endpointPing(p);
-            if (!_acceptPingProbe(gen, epoch)) continue;
+            if (staleSkip(epoch)) continue;
             _applyHostPing(p.id, ms);
             index++;
             continue;
@@ -4664,10 +4939,10 @@ class AppState extends ChangeNotifier {
             measureSpeed: wantSpeed,
             measureLatency: true,
           );
-          if (!_acceptPingProbe(gen, epoch)) continue;
+          if (staleSkip(epoch)) continue;
           _applyThroughResult(p.id, result);
         } catch (_) {
-          if (!_acceptPingProbe(gen, epoch)) continue;
+          if (staleSkip(epoch)) continue;
           _applyThroughResult(p.id, const ThroughProbeResult());
         }
         index++;
@@ -5488,8 +5763,9 @@ class AppState extends ChangeNotifier {
           : null;
       String? country = held?.countryCode ?? smartFavoriteCountry;
       if (smartCountryMode == SmartCountryMode.prefer &&
-          smartCountries.isNotEmpty)
+          smartCountries.isNotEmpty) {
         country = smartCountries.first;
+      }
       if (country == null && stored != null) {
         for (final p in pool) {
           if (p.id == stored.profileId) {
@@ -5794,10 +6070,16 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> disconnect({bool keepError = false}) async {
-    await _pausePingForRoute();
+    // `_onStatus` fires `disconnect()` from the status stream; a `disconnected`
+    // that arrives mid-teardown used to start a second, overlapping teardown
+    // (double `bridge.stop()`, double session record, racing status writes).
+    if (_disconnecting) return;
+    _disconnecting = true;
     try {
+      await _pausePingForRoute();
       await _disconnectBody(keepError: keepError);
     } finally {
+      _disconnecting = false;
       unawaited(_resumePingAfterRoute());
     }
   }
@@ -5872,6 +6154,7 @@ class AppState extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     _connectivityTimer?.cancel();
     _clearConnectWatchdog();
     _clearTrafficProof();
@@ -5889,6 +6172,8 @@ class AppState extends ChangeNotifier {
     _statusSub?.cancel();
     _selectDebounce?.cancel();
     _routeReloadDebounce?.cancel();
+    _saveDebounce?.cancel();
+    _savePingsDebounce?.cancel();
     uiScaleListenable.dispose();
     traffic.dispose();
     super.dispose();
@@ -5896,6 +6181,9 @@ class AppState extends ChangeNotifier {
 }
 
 int _clampUiScale(int? raw) => clampDesktopUiScalePercent(raw);
+
+/// Large share-link blobs are parsed off the UI isolate ([importShareLinks]).
+List<Profile> _parseLinksIsolate(String raw) => SubscriptionParser.parse(raw);
 
 Map<String, int> _readTableCols(String? raw) {
   if (raw == null || raw.isEmpty) return {};

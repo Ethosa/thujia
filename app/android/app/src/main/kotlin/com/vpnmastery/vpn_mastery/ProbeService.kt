@@ -80,6 +80,9 @@ open class ProbeService : Service(), LibboxPlatformDefaults {
     private var loadedEngine: String? = null
     @Volatile
     private var xrayEnvReady = false
+    /** Set when the engine changed underneath a batch; kill after replying. */
+    @Volatile
+    private var pendingRecycle = false
     private var commandServer: CommandServer? = null
     private var xrayLoaded: LibXraySupport.Loaded? = null
 
@@ -99,11 +102,15 @@ open class ProbeService : Service(), LibboxPlatformDefaults {
         DiagLog.init(this)
         when (intent?.action) {
             ACTION_STOP -> {
-                executor.execute {
-                    closeAll()
-                    stopSelf()
+                // Do not queue this behind the single-thread executor: a 30 s
+                // batch would keep running and Cancel / route-pause would look
+                // dead until it finished. This process owns no TUN and stages
+                // nothing on disk, so the kill is the cheapest correct stop —
+                // and it must not race closeAll() against a live batch.
+                stopSelf()
+                Thread({
                     android.os.Process.killProcess(android.os.Process.myPid())
-                }
+                }, "thujia-probe-stop").apply { isDaemon = true }.start()
             }
             ACTION_URL_TEST -> {
                 val config = intent.getStringExtra(EXTRA_CONFIG).orEmpty()
@@ -128,6 +135,7 @@ open class ProbeService : Service(), LibboxPlatformDefaults {
                             .onFailure { DiagLog.e(TAG, "urlTest failed", it) }
                             .getOrNull()
                         reply(receiver, pair?.first, pair?.second)
+                        recycleIfPending()
                     }
                 }
             }
@@ -154,6 +162,7 @@ open class ProbeService : Service(), LibboxPlatformDefaults {
                             .onFailure { DiagLog.e(TAG, "urlTestBatch failed", it) }
                             .getOrNull()
                         replyBatch(receiver, pair?.first ?: IntArray(ports.size) { -1 }, pair?.second)
+                        recycleIfPending()
                     }
                 }
             }
@@ -178,6 +187,21 @@ open class ProbeService : Service(), LibboxPlatformDefaults {
         receiver?.send(OK, data)
     }
 
+    /**
+     * The engine changed mid-session, so this process holds the wrong runtime
+     * (libXray or libbox) and must be replaced. Called *after* the reply so the
+     * Dart side never waits for a full batch timeout on a dead process.
+     */
+    private fun recycleIfPending() {
+        if (!pendingRecycle) return
+        pendingRecycle = false
+        DiagLog.w(TAG, "recycling probe process for engine switch")
+        closeAll()
+        Thread({
+            android.os.Process.killProcess(android.os.Process.myPid())
+        }, "thujia-probe-recycle").apply { isDaemon = true }.start()
+    }
+
     private fun urlTestBatch(
         engine: String,
         config: String,
@@ -190,8 +214,9 @@ open class ProbeService : Service(), LibboxPlatformDefaults {
         val current = loadedEngine
         if (current != null && current != engine) {
             DiagLog.w(TAG, "engine switch $current -> $engine, recycle process")
-            closeAll()
-            android.os.Process.killProcess(android.os.Process.myPid())
+            // Reply first: killing the process here dropped the ResultReceiver
+            // and left the Dart future waiting for the full 28 s batch timeout.
+            pendingRecycle = true
             return IntArray(ports.size) { -1 } to null
         }
         loadedEngine = engine
@@ -274,10 +299,10 @@ open class ProbeService : Service(), LibboxPlatformDefaults {
         val current = loadedEngine
         if (current != null && current != engine) {
             // Dart serializes xray vs libbox groups. A mixed batch still
-            // arriving would drop every in-flight ResultReceiver.
+            // arriving would drop every in-flight ResultReceiver — reply, then
+            // recycle so the caller is not left waiting on a dead process.
             DiagLog.w(TAG, "engine switch $current -> $engine, recycle process")
-            closeAll()
-            android.os.Process.killProcess(android.os.Process.myPid())
+            pendingRecycle = true
             return null
         }
         loadedEngine = engine

@@ -24,6 +24,22 @@ class _AppLockGateState extends State<AppLockGate> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
   }
 
+  var _initialLockChecked = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Cold start counts as "locked": swiping the app out of recents used to
+    // reset the gate, so reopening it showed everything without auth.
+    if (_initialLockChecked) return;
+    _initialLockChecked = true;
+    if (!_enabled) return;
+    _locked = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _locked) _unlock();
+    });
+  }
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);

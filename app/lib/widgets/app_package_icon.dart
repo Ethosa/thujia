@@ -18,6 +18,13 @@ class AppPackageIcon extends StatefulWidget {
   static final _inflight = <String, Future<Uint8List?>>{};
   static final _bridge = LibboxBridge();
 
+  /// Bounded: a long browse through the installed-app picker used to keep every
+  /// icon alive for the rest of the session.
+  static void _remember(String packageName, Uint8List? bytes) {
+    if (_cache.length >= 240) _cache.clear();
+    _cache[packageName] = bytes;
+  }
+
   static Future<Uint8List?> _bytesFor(String packageName) {
     if (_cache.containsKey(packageName)) {
       return Future<Uint8List?>.value(_cache[packageName]);
@@ -25,10 +32,10 @@ class AppPackageIcon extends StatefulWidget {
     return _inflight.putIfAbsent(packageName, () async {
       try {
         final bytes = await _bridge.getAppIcon(packageName);
-        _cache[packageName] = bytes;
+        _remember(packageName, bytes);
         return bytes;
       } catch (_) {
-        _cache[packageName] = null;
+        _remember(packageName, null);
         return null;
       } finally {
         _inflight.remove(packageName);
@@ -93,7 +100,7 @@ class _AppPackageIconState extends State<AppPackageIcon> {
           fit: BoxFit.cover,
           gaplessPlayback: true,
           filterQuality: FilterQuality.low,
-          errorBuilder: (_, __, ___) => _fallback(size),
+          errorBuilder: (_, _, _) => _fallback(size),
         ),
       );
     }

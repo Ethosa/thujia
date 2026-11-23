@@ -25,7 +25,9 @@ bool shouldSwitchToBetterServer({
   required int bytesPerSecond,
 }) {
   if (sinceLastSwitch < const Duration(minutes: 10) ||
-      bytesPerSecond >= 256 * 1024) return false;
+      bytesPerSecond >= 256 * 1024) {
+    return false;
+  }
   final current = medianPing(currentSamples);
   final alternative = medianPing(alternativeSamples);
   return current != null &&

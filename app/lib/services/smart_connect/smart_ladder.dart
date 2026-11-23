@@ -81,8 +81,9 @@ List<SmartAttempt> buildSmartAttempts({
       // the TCP port handshake was 20ms.
       if (sib.isPlainTcpProxy && !c.profile.isPlainTcpProxy) continue;
       if (isModernSmartProtocol(c.profile.protocol) &&
-          !isModernSmartProtocol(sib.protocol))
+          !isModernSmartProtocol(sib.protocol)) {
         continue;
+      }
       if (isKernelUdpTunnel(sib)) continue;
       add(sib);
     }

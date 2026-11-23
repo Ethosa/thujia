@@ -24,9 +24,21 @@ object ThujiaMeta {
     /** Hide proxy secrets in diagnostic URIs. */
     fun redactUri(uri: String): String =
         uri.replace(
-            Regex("([?&](secret|password|token|uuid|key)=)[^&]*", RegexOption.IGNORE_CASE),
+            Regex(
+                "([?&](secret|password|passwd|token|uuid|key|auth|user|username|obfs|" +
+                    "obfs-password|obfs_password|psk|short_id|shortId|private_key|private-key)=)[^&]*",
+                RegexOption.IGNORE_CASE,
+            ),
             "$1***",
         )
+
+    /**
+     * Credentials in a share link live in the userinfo, not in the query:
+     * `vless://<uuid>@host:443`, `hysteria2://<password>@host`, `ss://<b64>@host`.
+     * Blank that part before a URI reaches the diag ring.
+     */
+    fun redactUriUserInfo(uri: String): String =
+        redactUri(uri.replace(Regex("^([a-zA-Z0-9+.-]+://)[^/@?#]*@"), "$1***@"))
 
     /**
      * Android [JSONObject.toString] emits `\/` for every `/`. Mihomo parses the

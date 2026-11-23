@@ -113,7 +113,7 @@ class GeoRouteSetsPage extends StatelessWidget {
                                 child: Text(t.geoRouteOff),
                               ),
                               for (final code
-                                  in CountryCode.namesRu.keys.toList()..sort())
+                                  in CountryCode.sortedCodes(russian: ru))
                                 DropdownMenuItem<String?>(
                                   value: code,
                                   child: Row(

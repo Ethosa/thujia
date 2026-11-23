@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show compute;
 import 'package:vpn_mastery/features/subscription/subscription_fetcher.dart';
 import 'package:vpn_mastery/features/subscription/subscription_parser.dart';
 import 'package:vpn_mastery/models/profile.dart';
@@ -8,6 +9,14 @@ class ParsedSubscriptionFetch {
   final List<Profile> profiles;
 }
 
+/// Parsing a large panel body is pure CPU: base64 decode, YAML/JSON walk and
+/// one Profile per node. On the main isolate a 3000-node subscription froze the
+/// UI for seconds on every refresh.
+const _kParseInIsolateBytes = 48 * 1024;
+
+List<Profile> _parseSubscriptionIsolate(({String body, String url}) args) =>
+    SubscriptionParser.parseSubscription(args.body, subscriptionUrl: args.url);
+
 Future<ParsedSubscriptionFetch> fetchFirstValidSubscription({
   required List<String> urls,
   required Future<SubscriptionFetchResult> Function(String) fetch,
@@ -16,10 +25,15 @@ Future<ParsedSubscriptionFetch> fetchFirstValidSubscription({
   for (final url in urls.toSet()) {
     try {
       final result = await fetch(url);
-      final profiles = SubscriptionParser.parseSubscription(
-        result.body,
-        subscriptionUrl: url,
-      );
+      final profiles = result.body.length > _kParseInIsolateBytes
+          ? await compute(
+              _parseSubscriptionIsolate,
+              (body: result.body, url: url),
+            )
+          : SubscriptionParser.parseSubscription(
+              result.body,
+              subscriptionUrl: url,
+            );
       if (profiles.isEmpty) throw const FormatException('No usable nodes');
       return ParsedSubscriptionFetch(result, profiles);
     } catch (error) {

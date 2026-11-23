@@ -4,13 +4,41 @@ import 'package:vpn_mastery/features/subscription/subscription_userinfo.dart';
 import 'package:vpn_mastery/models/profile.dart';
 
 /// Isolate-safe parse of the prefs blob.
+///
+/// One corrupt node used to abort the whole decode, and `AppState.load()`
+/// answered that by wiping every subscription (the user silently lost all of
+/// them). Bad entries are now skipped one by one.
 List<Subscription> decodeSubscriptionsJson(String raw) {
   final list = jsonDecode(raw);
   if (list is! List) return const [];
+  final out = <Subscription>[];
+  for (final e in list) {
+    if (e is! Map) continue;
+    try {
+      final sub = Subscription.fromJson(Map<String, dynamic>.from(e));
+      if (sub.id.isEmpty) continue;
+      out.add(sub);
+    } catch (_) {
+      // Skip the broken subscription, keep the rest.
+    }
+  }
+  return out;
+}
+
+Profile? _decodeStoredProfile(Object? raw) {
+  if (raw is! Map) return null;
+  try {
+    final p = Profile.fromJson(Map<String, dynamic>.from(raw));
+    return p.id.isEmpty ? null : p;
+  } catch (_) {
+    return null;
+  }
+}
+
+List<Profile> _decodeStoredProfiles(Object? raw) {
+  if (raw is! List) return <Profile>[];
   return [
-    for (final e in list)
-      if (e is Map)
-        Subscription.fromJson(Map<String, dynamic>.from(e)),
+    for (final e in raw) ?_decodeStoredProfile(e),
   ];
 }
 
@@ -81,12 +109,11 @@ class Subscription {
       };
 
   factory Subscription.fromJson(Map<String, dynamic> json) => Subscription(
-        id: json['id'] as String,
+        id: json['id'] as String? ?? '',
         name: json['name'] as String? ?? 'Subscription',
         url: json['url'] as String? ?? '',
-        profiles: (json['profiles'] as List? ?? [])
-            .map((e) => Profile.fromJson(Map<String, dynamic>.from(e as Map)))
-            // MTProto was never a system VPN — drop leftovers from older builds.
+        // MTProto was never a system VPN — drop leftovers from older builds.
+        profiles: _decodeStoredProfiles(json['profiles'])
             .where((p) => p.protocol != ProxyProtocol.mtproto)
             .toList(),
         updatedAt: json['updatedAt'] != null

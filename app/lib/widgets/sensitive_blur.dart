@@ -64,21 +64,33 @@ class _SensitiveBlurState extends State<SensitiveBlur>
       builder: (context, child) {
         final t = Curves.easeInOutCubic.transform(_c.value);
         if (t <= 0.001) return child!;
-        final sigma = widget.sigma * t;
+        // Steady state keeps rebuilding on every parent notification: reuse the
+        // native filter instead of allocating a new one per build.
+        final settled = t >= 0.999;
+        final filter = settled
+            ? _settledFilters.putIfAbsent(
+                widget.sigma,
+                () => ImageFilter.blur(
+                  sigmaX: widget.sigma,
+                  sigmaY: widget.sigma,
+                  tileMode: TileMode.clamp,
+                ),
+              )
+            : ImageFilter.blur(
+                sigmaX: widget.sigma * t,
+                sigmaY: widget.sigma * t,
+                tileMode: TileMode.clamp,
+              );
         return IgnorePointer(
           ignoring: widget.enabled || t > 0.08,
           child: ClipRect(
-            child: ImageFiltered(
-              imageFilter: ImageFilter.blur(
-                sigmaX: sigma,
-                sigmaY: sigma,
-                tileMode: TileMode.clamp,
-              ),
-              child: child,
-            ),
+            child: ImageFiltered(imageFilter: filter, child: child),
           ),
         );
       },
     );
   }
 }
+
+/// Steady-state blur filters, keyed by sigma (one or two distinct values).
+final _settledFilters = <double, ImageFilter>{};

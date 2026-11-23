@@ -1,9 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!-- Latency probes use HTTP generate_204 (one RTT). Other hosts stay HTTPS. -->
+    <!-- Everything is HTTPS-only. The single exception is Google's connectivity
+         check host: the captive-portal / reachability probes use the classic
+         plain-HTTP generate_204 there (one RTT, no TLS handshake), the same
+         URL Android itself uses. Every other host, including google.com and
+         cloudflare.com, is reachable over TLS only. -->
+    <base-config cleartextTrafficPermitted="false" />
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="true">gstatic.com</domain>
-        <domain includeSubdomains="true">google.com</domain>
-        <domain includeSubdomains="true">cloudflare.com</domain>
     </domain-config>
 </network-security-config>
