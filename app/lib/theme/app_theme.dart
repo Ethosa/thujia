@@ -158,13 +158,15 @@ class AppTheme {
       );
     }
     final accent = base.primary;
+    // A slightly grey page with pure-white cards: on #FAFAFA the card and the
+    // page were the same colour and only the hairline told them apart.
     return base.copyWith(
-      surface: const Color(0xFFFAFAFA),
-      surfaceDim: const Color(0xFFF1F1F2),
+      surface: const Color(0xFFF6F6F7),
+      surfaceDim: const Color(0xFFEDEDEE),
       surfaceBright: const Color(0xFFFFFFFF),
       surfaceContainerLowest: const Color(0xFFFFFFFF),
-      surfaceContainerLow: const Color(0xFFF7F7F8),
-      surfaceContainer: const Color(0xFFF4F4F5),
+      surfaceContainerLow: const Color(0xFFFFFFFF),
+      surfaceContainer: const Color(0xFFFFFFFF),
       surfaceContainerHigh: const Color(0xFFFFFFFF),
       surfaceContainerHighest: const Color(0xFFEFEFF1),
       onSurface: const Color(0xFF18181B),

@@ -106,18 +106,17 @@ class _Meter extends StatelessWidget {
       duration: reduce ? Duration.zero : const Duration(milliseconds: 480),
       curve: Curves.easeOutCubic,
       builder: (context, value, _) {
-        return SizedBox(
+        // Container + alignment gives the fill loose constraints, so the
+        // FractionallySizedBox can size itself; a bare Stack collapsed the
+        // fill to zero height and the coloured part vanished.
+        return Container(
           height: 5,
-          child: Stack(
-            children: [
-              Positioned.fill(
-                child: ColoredBox(color: track.withValues(alpha: 0.55)),
-              ),
-              FractionallySizedBox(
-                widthFactor: value <= 0 ? 0.0 : value,
-                child: ColoredBox(color: color),
-              ),
-            ],
+          color: track,
+          alignment: Alignment.centerLeft,
+          child: FractionallySizedBox(
+            widthFactor: value <= 0 ? 0.0 : value,
+            heightFactor: 1,
+            child: ColoredBox(color: color),
           ),
         );
       },

@@ -474,16 +474,17 @@ class _ThinMeter extends StatelessWidget {
       duration: reduce ? Duration.zero : const Duration(milliseconds: 420),
       curve: Curves.easeOutCubic,
       builder: (context, value, _) {
-        return SizedBox(
+        // Container + alignment gives the fill loose constraints, so the
+        // FractionallySizedBox can size itself; a bare Stack collapsed the
+        // fill to zero height and the meter vanished.
+        return Container(
           height: 2,
-          child: Stack(
-            children: [
-              Positioned.fill(child: ColoredBox(color: track)),
-              FractionallySizedBox(
-                widthFactor: value <= 0 ? 0.0 : value,
-                child: ColoredBox(color: color),
-              ),
-            ],
+          color: track,
+          alignment: Alignment.centerLeft,
+          child: FractionallySizedBox(
+            widthFactor: value <= 0 ? 0.0 : value,
+            heightFactor: 1,
+            child: ColoredBox(color: color),
           ),
         );
       },
