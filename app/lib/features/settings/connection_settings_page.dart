@@ -181,64 +181,66 @@ class ConnectionSettingsPage extends StatelessWidget {
                 ),
                 onTap: state.clearSmartLearning,
               ),
-              RadioListTile<LaunchConnectPolicy>(
-                title: Text(t.launchConnectNever),
-                subtitle: Text(t.launchConnectNeverHint),
-                value: LaunchConnectPolicy.never,
+              RadioGroup<LaunchConnectPolicy>(
                 groupValue: state.launchConnectPolicy,
-                onChanged: state.smartConnect
-                    ? (v) {
-                        if (v != null) state.setLaunchConnectPolicy(v);
-                      }
-                    : null,
-              ),
-              RadioListTile<LaunchConnectPolicy>(
-                title: Text(t.launchConnectAlways),
-                subtitle: Text(t.launchConnectAlwaysHint),
-                value: LaunchConnectPolicy.always,
-                groupValue: state.launchConnectPolicy,
-                onChanged: state.smartConnect
-                    ? (v) {
-                        if (v != null) state.setLaunchConnectPolicy(v);
-                      }
-                    : null,
-              ),
-              RadioListTile<LaunchConnectPolicy>(
-                title: Text(t.launchConnectAway),
-                subtitle: Text(t.launchConnectAwayHint),
-                value: LaunchConnectPolicy.awayFromHome,
-                groupValue: state.launchConnectPolicy,
-                onChanged: state.smartConnect
-                    ? (v) {
-                        if (v != null) state.setLaunchConnectPolicy(v);
-                      }
-                    : null,
+                // Smart connect must be on first; the tiles stay disabled
+                // until then, exactly as with the old per-tile callback.
+                onChanged: (v) {
+                  if (v == null || !state.smartConnect) return;
+                  state.setLaunchConnectPolicy(v);
+                },
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    RadioListTile<LaunchConnectPolicy>(
+                      title: Text(t.launchConnectNever),
+                      subtitle: Text(t.launchConnectNeverHint),
+                      value: LaunchConnectPolicy.never,
+                      enabled: state.smartConnect,
+                    ),
+                    RadioListTile<LaunchConnectPolicy>(
+                      title: Text(t.launchConnectAlways),
+                      subtitle: Text(t.launchConnectAlwaysHint),
+                      value: LaunchConnectPolicy.always,
+                      enabled: state.smartConnect,
+                    ),
+                    RadioListTile<LaunchConnectPolicy>(
+                      title: Text(t.launchConnectAway),
+                      subtitle: Text(t.launchConnectAwayHint),
+                      value: LaunchConnectPolicy.awayFromHome,
+                      enabled: state.smartConnect,
+                    ),
+                  ],
+                ),
               ),
               const _HomeWifiTile(),
               if (!isDesktopHost) const _AlwaysOnVpnTile(),
               if (!isDesktopHost) const _BatteryExemptTile(),
             ],
           ),
-          SettingsGroup(
-            title: t.subAutoRefresh,
-            icon: Icons.sync_rounded,
-            children: [
-              for (final e in SubRefreshInterval.values)
-                RadioListTile<SubRefreshInterval>(
-                  title: Text(switch (e) {
-                    SubRefreshInterval.off => t.subAutoRefreshOff,
-                    SubRefreshInterval.every1h => t.subAutoRefresh1h,
-                    SubRefreshInterval.every6h => t.subAutoRefresh6h,
-                    SubRefreshInterval.every12h => t.subAutoRefresh12h,
-                    SubRefreshInterval.every24h => t.subAutoRefresh24h,
-                  }),
-                  value: e,
-                  groupValue: state.subRefreshInterval,
-                  onChanged: (v) {
-                    if (v != null) state.setSubRefreshInterval(v);
-                  },
-                ),
-            ],
+          RadioGroup<SubRefreshInterval>(
+            groupValue: state.subRefreshInterval,
+            onChanged: (v) {
+              if (v != null) state.setSubRefreshInterval(v);
+            },
+            child: SettingsGroup(
+              title: t.subAutoRefresh,
+              icon: Icons.sync_rounded,
+              children: [
+                for (final e in SubRefreshInterval.values)
+                  RadioListTile<SubRefreshInterval>(
+                    title: Text(switch (e) {
+                      SubRefreshInterval.off => t.subAutoRefreshOff,
+                      SubRefreshInterval.every1h => t.subAutoRefresh1h,
+                      SubRefreshInterval.every6h => t.subAutoRefresh6h,
+                      SubRefreshInterval.every12h => t.subAutoRefresh12h,
+                      SubRefreshInterval.every24h => t.subAutoRefresh24h,
+                    }),
+                    value: e,
+                  ),
+              ],
+            ),
           ),
           if (!state.simpleSettings)
             SettingsGroup(
@@ -306,47 +308,37 @@ class ConnectionSettingsPage extends StatelessWidget {
                 ),
               ],
             ),
-          SettingsGroup(
-            title: t.vpnCore,
-            subtitle: isDesktopHost ? t.vpnCoreHintDesktop : t.vpnCoreHint,
-            icon: Icons.memory_rounded,
-            children: [
-              RadioListTile<VpnCorePreference>(
-                title: Text(t.vpnCoreAuto),
-                subtitle: Text(t.vpnCoreAutoHint),
-                value: VpnCorePreference.auto,
-                groupValue: state.corePreference,
-                onChanged: (v) {
-                  if (v != null) state.setCorePreference(v);
-                },
-              ),
-              RadioListTile<VpnCorePreference>(
-                title: Text(t.vpnCoreXray),
-                subtitle: Text(t.vpnCoreXrayHint),
-                value: VpnCorePreference.xray,
-                groupValue: state.corePreference,
-                onChanged: (v) {
-                  if (v != null) state.setCorePreference(v);
-                },
-              ),
-              RadioListTile<VpnCorePreference>(
-                title: Text(t.vpnCoreSingbox),
-                value: VpnCorePreference.singbox,
-                groupValue: state.corePreference,
-                onChanged: (v) {
-                  if (v != null) state.setCorePreference(v);
-                },
-              ),
-              RadioListTile<VpnCorePreference>(
-                title: Text(t.vpnCoreMihomo),
-                subtitle: Text(t.vpnCoreMihomoHint),
-                value: VpnCorePreference.mihomo,
-                groupValue: state.corePreference,
-                onChanged: (v) {
-                  if (v != null) state.setCorePreference(v);
-                },
-              ),
-            ],
+          RadioGroup<VpnCorePreference>(
+            groupValue: state.corePreference,
+            onChanged: (v) {
+              if (v != null) state.setCorePreference(v);
+            },
+            child: SettingsGroup(
+              title: t.vpnCore,
+              subtitle: isDesktopHost ? t.vpnCoreHintDesktop : t.vpnCoreHint,
+              icon: Icons.memory_rounded,
+              children: [
+                RadioListTile<VpnCorePreference>(
+                  title: Text(t.vpnCoreAuto),
+                  subtitle: Text(t.vpnCoreAutoHint),
+                  value: VpnCorePreference.auto,
+                ),
+                RadioListTile<VpnCorePreference>(
+                  title: Text(t.vpnCoreXray),
+                  subtitle: Text(t.vpnCoreXrayHint),
+                  value: VpnCorePreference.xray,
+                ),
+                RadioListTile<VpnCorePreference>(
+                  title: Text(t.vpnCoreSingbox),
+                  value: VpnCorePreference.singbox,
+                ),
+                RadioListTile<VpnCorePreference>(
+                  title: Text(t.vpnCoreMihomo),
+                  subtitle: Text(t.vpnCoreMihomoHint),
+                  value: VpnCorePreference.mihomo,
+                ),
+              ],
+            ),
           ),
           SettingsGroup(
             title: t.isRu ? 'Перед удалением приложения' : 'Before uninstalling',

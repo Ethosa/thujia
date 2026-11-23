@@ -202,7 +202,7 @@ class AwgConfigBuilder {
       'server': host,
       'server_port': port,
       'local_address': iface['address'] ?? '10.0.0.2/32',
-      if ('${peer['presharedkey'] ?? ''}'.trim().isNotEmpty)
+      if (peer['presharedkey']?.toString().trim().isNotEmpty ?? false)
         'pre_shared_key': peer['presharedkey']!.trim(),
       if (keepAlive != null && keepAlive > 0)
         'persistent_keepalive_interval': keepAlive,

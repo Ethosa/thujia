@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:vpn_mastery/platform/host.dart';
 import 'package:vpn_mastery/platform/libbox_bridge.dart';
-import 'package:vpn_mastery/platform/vpn_types.dart';
 import 'package:vpn_mastery/services/app_state.dart';
 import 'package:vpn_mastery/widgets/app_package_icon.dart';
 import 'package:vpn_mastery/widgets/desktop_narrow.dart';

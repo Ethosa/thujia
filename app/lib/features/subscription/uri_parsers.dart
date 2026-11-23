@@ -602,8 +602,8 @@ class UriParsers {
         if (ranges.isNotEmpty) 'server_ports': ranges,
         if (ranges.isNotEmpty && hop != null) 'hop_interval': hop,
         if (password.isNotEmpty) 'password': password,
-        if (up != null) 'up_mbps': up,
-        if (down != null) 'down_mbps': down,
+        'up_mbps': ?up,
+        'down_mbps': ?down,
         if (obfsType == 'salamander' ||
             obfsType == 'gecko' ||
             (obfsPass != null && obfsPass.isNotEmpty))

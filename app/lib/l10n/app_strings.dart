@@ -465,6 +465,11 @@ class AppStrings {
       ? 'Показаны последние $shown из $total строк.'
       : 'Showing the last $shown of $total lines.';
 
+  String get denseUi => isRu ? 'Плотный интерфейс' : 'Dense interface';
+  String get denseUiHint => isRu
+      ? 'Меньше отступов и скруглений: как в редакторе кода'
+      : 'Tighter spacing and radii: an editor-like density';
+
   String get compactMode => isRu ? 'Компактный режим' : 'Compact mode';
   String get compactModeHint => isRu
       ? 'Плотнее карточки и список на главном экране'

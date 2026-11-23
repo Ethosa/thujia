@@ -10,6 +10,7 @@ import 'package:vpn_mastery/models/profile.dart';
 import 'package:vpn_mastery/models/session_record.dart';
 import 'package:vpn_mastery/models/traffic_tick.dart';
 import 'package:vpn_mastery/platform/host.dart';
+import 'package:vpn_mastery/theme/app_theme.dart';
 import 'package:vpn_mastery/services/app_state.dart';
 import 'package:vpn_mastery/services/ping_service.dart';
 import 'package:vpn_mastery/theme/status_colors.dart';
@@ -111,9 +112,27 @@ class _DashboardBodyState extends State<_DashboardBody>
     super.dispose();
   }
 
+  /// The breathing wash only exists for the connected/connecting card. Leaving
+  /// the controller repeating while disconnected repainted the hero card at
+  /// 60 fps to draw nothing.
+  void _syncBreathe() {
+    final status = widget.state.vpnStatus;
+    final active = status == VpnUiStatus.connected ||
+        status == VpnUiStatus.connecting;
+    if (active) {
+      if (!_breathe.isAnimating &&
+          !MediaQuery.disableAnimationsOf(context)) {
+        _breathe.repeat(reverse: true);
+      }
+    } else if (_breathe.isAnimating) {
+      _breathe.stop();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = widget.state;
+    _syncBreathe();
     final t = state.t;
     final wide = isDesktopHost && MediaQuery.sizeOf(context).width >= 900;
     final hero = _SessionHero(state: state, t: t, breathe: _breathe);
@@ -208,7 +227,7 @@ class _SessionHero extends StatelessWidget {
         return Container(
           decoration: BoxDecoration(
             color: Color.alphaBlend(wash, scheme.surfaceContainerHigh),
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(AppTheme.radius),
             border: Border.all(
               color: color.withValues(
                 alpha: connected || connecting ? 0.28 : 0.12,
@@ -399,11 +418,12 @@ class _RateBlock extends StatelessWidget {
             const SizedBox(width: 6),
             LiveRateLabel(
               bps: bps,
-              style: theme.textTheme.titleLarge?.copyWith(
-                fontWeight: FontWeight.w800,
+              style: AppType.mono(
+                size: 17,
+                weight: FontWeight.w700,
                 color: color,
-                fontFeatures: const [FontFeature.tabularFigures()],
                 height: 1.1,
+                letterSpacing: -0.4,
               ),
             ),
           ],
@@ -602,7 +622,7 @@ class _PingCard extends StatelessWidget {
                 padding: const EdgeInsets.only(bottom: 8),
                 child: Text(
                   [
-                    if (subtitle != null) subtitle,
+                    ?subtitle,
                     if (state.profiles.isNotEmpty) methodHint,
                   ].join(' · '),
                   style: theme.textTheme.bodySmall?.copyWith(

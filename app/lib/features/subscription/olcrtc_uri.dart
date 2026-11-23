@@ -155,7 +155,7 @@ class OlcrtcUri {
   }
 
   static int _int(String? raw, int fallback) {
-    return int.tryParse('${raw ?? ''}'.trim()) ?? fallback;
+    return int.tryParse((raw ?? '').trim()) ?? fallback;
   }
 
   static String _decode(String raw) {

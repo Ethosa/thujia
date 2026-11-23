@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:vpn_mastery/platform/host.dart';
+import 'package:vpn_mastery/theme/app_theme.dart';
 import 'package:vpn_mastery/widgets/desktop_metrics.dart';
 
 class SettingsGroup extends StatelessWidget {
@@ -62,10 +63,11 @@ class SettingsGroup extends StatelessWidget {
                               title!,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.titleSmall?.copyWith(
-                                color: scheme.onSurface,
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: scheme.onSurfaceVariant,
                                 fontWeight: FontWeight.w700,
-                                letterSpacing: 0.2,
+                                letterSpacing: 0.9,
+                                fontSize: 10.5,
                               ),
                             ),
                           ),
@@ -85,8 +87,14 @@ class SettingsGroup extends StatelessWidget {
                 ],
               ),
             ),
-          Card(
+          // Material (not DecoratedBox): list tiles paint ink on it.
+          Material(
+            color: scheme.surfaceContainerLow,
             clipBehavior: Clip.antiAlias,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(AppTheme.radius),
+              side: BorderSide(color: scheme.outlineVariant),
+            ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -94,9 +102,9 @@ class SettingsGroup extends StatelessWidget {
                   if (i > 0)
                     Divider(
                       height: 1,
-                      indent: 16,
-                      endIndent: 16,
-                      color: theme.colorScheme.outline.withValues(alpha: 0.12),
+                      indent: 12,
+                      endIndent: 12,
+                      color: scheme.outlineVariant,
                     ),
                   children[i],
                 ],
@@ -119,17 +127,18 @@ class SettingsLeadingIcon extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final desktop = isDesktopHost;
     final scale = desktop ? desktopUiScaleOf(context) : 1.0;
-    final box = (desktop ? 40.0 : 32.0) * scale;
-    final glyph = (desktop ? 22.0 : 18.0) * scale;
+    final box = (desktop ? 28.0 : 26.0) * scale;
+    final glyph = (desktop ? 16.0 : 15.0) * scale;
     return Container(
       width: box,
       height: box,
       alignment: Alignment.center,
       decoration: BoxDecoration(
-        color: scheme.primary.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(desktop ? 11 : 9),
+        color: scheme.onSurface.withValues(alpha: 0.06),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: scheme.outlineVariant),
       ),
-      child: Icon(icon, color: scheme.primary, size: glyph),
+      child: Icon(icon, color: scheme.onSurfaceVariant, size: glyph),
     );
   }
 }

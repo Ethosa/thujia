@@ -56,85 +56,79 @@ class BypassSettingsPage extends StatelessWidget {
               ),
             ],
           ),
-          SettingsGroup(
-            title: t.appBypassHint,
-            icon: Icons.alt_route_rounded,
-            children: [
-              RadioListTile<AppBypassMode>(
-                title: Text(t.appBypassOff),
-                value: AppBypassMode.off,
-                groupValue: state.bypassMode,
-                onChanged: (v) {
-                  if (v != null) state.setBypassMode(v);
-                },
-              ),
-              RadioListTile<AppBypassMode>(
-                title: Text(t.appBypassExclude),
-                value: AppBypassMode.exclude,
-                groupValue: state.bypassMode,
-                onChanged: (v) {
-                  if (v != null) state.setBypassMode(v);
-                },
-              ),
-              RadioListTile<AppBypassMode>(
-                title: Text(t.appBypassInclude),
-                value: AppBypassMode.include,
-                groupValue: state.bypassMode,
-                onChanged: (v) {
-                  if (v != null) state.setBypassMode(v);
-                },
-              ),
-              ListTile(
-                leading: const SettingsLeadingIcon(Icons.apps_rounded),
-                title: Text(
-                  isWindowsHost ? t.appBypassPickWindows : t.appBypassPick,
+          RadioGroup<AppBypassMode>(
+            groupValue: state.bypassMode,
+            onChanged: (v) {
+              if (v != null) state.setBypassMode(v);
+            },
+            child: SettingsGroup(
+              title: t.appBypassHint,
+              icon: Icons.alt_route_rounded,
+              children: [
+                RadioListTile<AppBypassMode>(
+                  title: Text(t.appBypassOff),
+                  value: AppBypassMode.off,
                 ),
-                subtitle: Text(t.appsSelected(state.bypassPackages.length)),
-                trailing: const Icon(Icons.chevron_right_rounded),
-                enabled: state.bypassMode != AppBypassMode.off,
-                onTap: state.bypassMode == AppBypassMode.off
-                    ? null
-                    : () {
-                        openAppPage(context, const AppPickerPage());
-                      },
-              ),
-              ListTile(
-                leading: const SettingsLeadingIcon(Icons.dns_rounded),
-                title: Text(t.bypassHosts),
-                subtitle: Text(
-                  state.bypassHosts.isEmpty
-                      ? t.bypassHostsHint
-                      : t.hostsSelected(state.bypassHosts.length),
-                  maxLines: 2,
+                RadioListTile<AppBypassMode>(
+                  title: Text(t.appBypassExclude),
+                  value: AppBypassMode.exclude,
                 ),
-                trailing: const Icon(Icons.chevron_right_rounded),
-                onTap: () => _editHosts(context, state, t),
-              ),
-              SwitchListTile(
-                title: Text(t.isRu ? 'Банки и госуслуги напрямую' : 'Banks and public services direct'),
-                subtitle: Text(t.isRu
-                    ? 'По выбору. ${russianServiceDomains.length} доменов. ${state.domainRoutingSupported ? 'Нажмите для просмотра.' : 'Текущее ядро не поддерживает маршрутизацию доменов.'}'
-                    : 'Optional. ${russianServiceDomains.length} domains. ${state.domainRoutingSupported ? 'Tap to review.' : 'Current core does not support domain routing.'}'),
-                value: state.russianServicesDirect,
-                onChanged: (value) async {
-                        if (value) {
-                          final accepted = await showDialog<bool>(
-                            context: context,
-                            builder: (ctx) => AlertDialog(
-                              title: Text(t.isRu ? 'Прямые домены' : 'Direct domains'),
-                              content: SingleChildScrollView(child: SelectableText(russianServiceDomains.join('\n'))),
-                              actions: [
-                                TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(t.cancel)),
-                                FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(t.save)),
-                              ],
-                            ),
-                          );
-                          if (accepted != true) return;
-                        }
-                        await state.setRussianServicesDirect(value);
-                      },
-              ),
-            ],
+                RadioListTile<AppBypassMode>(
+                  title: Text(t.appBypassInclude),
+                  value: AppBypassMode.include,
+                ),
+                ListTile(
+                  leading: const SettingsLeadingIcon(Icons.apps_rounded),
+                  title: Text(
+                    isWindowsHost ? t.appBypassPickWindows : t.appBypassPick,
+                  ),
+                  subtitle: Text(t.appsSelected(state.bypassPackages.length)),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  enabled: state.bypassMode != AppBypassMode.off,
+                  onTap: state.bypassMode == AppBypassMode.off
+                      ? null
+                      : () {
+                          openAppPage(context, const AppPickerPage());
+                        },
+                ),
+                ListTile(
+                  leading: const SettingsLeadingIcon(Icons.dns_rounded),
+                  title: Text(t.bypassHosts),
+                  subtitle: Text(
+                    state.bypassHosts.isEmpty
+                        ? t.bypassHostsHint
+                        : t.hostsSelected(state.bypassHosts.length),
+                    maxLines: 2,
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => _editHosts(context, state, t),
+                ),
+                SwitchListTile(
+                  title: Text(t.isRu ? 'Банки и госуслуги напрямую' : 'Banks and public services direct'),
+                  subtitle: Text(t.isRu
+                      ? 'По выбору. ${russianServiceDomains.length} доменов. ${state.domainRoutingSupported ? 'Нажмите для просмотра.' : 'Текущее ядро не поддерживает маршрутизацию доменов.'}'
+                      : 'Optional. ${russianServiceDomains.length} domains. ${state.domainRoutingSupported ? 'Tap to review.' : 'Current core does not support domain routing.'}'),
+                  value: state.russianServicesDirect,
+                  onChanged: (value) async {
+                          if (value) {
+                            final accepted = await showDialog<bool>(
+                              context: context,
+                              builder: (ctx) => AlertDialog(
+                                title: Text(t.isRu ? 'Прямые домены' : 'Direct domains'),
+                                content: SingleChildScrollView(child: SelectableText(russianServiceDomains.join('\n'))),
+                                actions: [
+                                  TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(t.cancel)),
+                                  FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(t.save)),
+                                ],
+                              ),
+                            );
+                            if (accepted != true) return;
+                          }
+                          await state.setRussianServicesDirect(value);
+                        },
+                ),
+              ],
+            ),
           ),
         ],
       ),

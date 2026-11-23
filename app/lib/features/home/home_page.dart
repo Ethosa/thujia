@@ -640,7 +640,7 @@ class _HomePaneState extends State<_HomePane> {
                             t: t,
                           )
                         : ClipRRect(
-                            borderRadius: BorderRadius.circular(16),
+                            borderRadius: BorderRadius.circular(AppTheme.radius),
                             child: ColoredBox(
                               color: theme.colorScheme.surfaceContainerHigh,
                               child: ListView.separated(
@@ -929,11 +929,11 @@ class _SubBar extends StatelessWidget {
     final theme = Theme.of(context);
     return Material(
       color: theme.colorScheme.surfaceContainerHigh,
-      borderRadius: BorderRadius.circular(compact ? 12 : 14),
+      borderRadius: BorderRadius.circular(AppTheme.radius),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onOpen,
-        borderRadius: BorderRadius.circular(compact ? 12 : 14),
+        borderRadius: BorderRadius.circular(AppTheme.radius),
         child: Padding(
           padding: EdgeInsets.fromLTRB(14, compact ? 6 : 8, 4, compact ? 6 : 8),
           child: Row(
@@ -1053,9 +1053,9 @@ class _Hero extends StatelessWidget {
       VpnUiStatus.disconnected => scheme.outline.withValues(alpha: 0.45),
     };
     final fill = switch (status) {
-      VpnUiStatus.connected => color.withValues(alpha: 0.18),
-      VpnUiStatus.connecting => color.withValues(alpha: 0.14),
-      VpnUiStatus.error => scheme.error.withValues(alpha: 0.14),
+      VpnUiStatus.connected => color.withValues(alpha: 0.10),
+      VpnUiStatus.connecting => color.withValues(alpha: 0.09),
+      VpnUiStatus.error => scheme.error.withValues(alpha: 0.10),
       VpnUiStatus.disconnected => scheme.surfaceContainerHigh,
     };
     final border = switch (status) {
@@ -1083,7 +1083,7 @@ class _Hero extends StatelessWidget {
         compact ? 8 : 10,
       ),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(AppTheme.radius),
         color: fill,
         border: border,
       ),
@@ -1368,31 +1368,37 @@ class _NodeRow extends StatelessWidget {
     return RepaintBoundary(
       child: Material(
         color: selected
-            ? scheme.primaryContainer.withValues(alpha: 0.55)
+            ? scheme.primary.withValues(alpha: 0.10)
             : Colors.transparent,
         child: InkWell(
           onTap: onTap,
           onLongPress: onLongPress,
           child: Row(
             children: [
-              ColoredBox(
-                color: selected ? scheme.primary : Colors.transparent,
-                child: const SizedBox(width: 3, height: 44),
-              ),
               Expanded(
-                child: Padding(
+                child: Container(
+                  // Accent bar spans the whole row without an IntrinsicHeight.
+                  decoration: BoxDecoration(
+                    border: Border(
+                      left: BorderSide(
+                        width: 2,
+                        color: selected ? scheme.primary : Colors.transparent,
+                      ),
+                    ),
+                  ),
+                  child: Padding(
                   padding: EdgeInsets.fromLTRB(
-                    11,
-                    compact ? 8 : 10,
-                    12,
-                    compact ? 8 : 10,
+                    compact ? 9 : 10,
+                    compact ? 5 : 8,
+                    compact ? 10 : 12,
+                    compact ? 5 : 8,
                   ),
                   child: Row(
                     children: [
                       CountryFlagIcon(
                         iso: profile.countryCode,
-                        size: compact ? 36 : 40,
-                        radius: 10,
+                        size: compact ? 26 : 30,
+                        radius: 6,
                       ),
                       if (favorite) ...[
                         const SizedBox(width: 4),
@@ -1414,11 +1420,12 @@ class _NodeRow extends StatelessWidget {
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
                                 fontWeight: FontWeight.w600,
-                                fontSize: 15,
+                                fontSize: 13.5,
+                                letterSpacing: -0.1,
                               ),
                             ),
                             if (!simple) ...[
-                              const SizedBox(height: 4),
+                              const SizedBox(height: 3),
                               Wrap(
                                 spacing: 6,
                                 runSpacing: 4,
@@ -1450,10 +1457,10 @@ class _NodeRow extends StatelessWidget {
                           if (priorityScore != null)
                             Text(
                               'P $priorityScore',
-                              style: TextStyle(
+                              style: AppType.mono(
+                                size: 10.5,
+                                weight: FontWeight.w700,
                                 color: scheme.tertiary,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
                               ),
                             ),
                           Tooltip(
@@ -1466,13 +1473,10 @@ class _NodeRow extends StatelessWidget {
                                 ? const PingPendingMark()
                                 : Text(
                                     pingText,
-                                    style: TextStyle(
+                                    style: AppType.mono(
+                                      size: 11.5,
+                                      weight: FontWeight.w600,
                                       color: color,
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w600,
-                                      fontFeatures: const [
-                                        FontFeature.tabularFigures(),
-                                      ],
                                     ),
                                   ),
                           ),
@@ -1480,18 +1484,18 @@ class _NodeRow extends StatelessWidget {
                             const SizedBox(height: 2),
                             Text(
                               _speedLabel(),
-                              style: TextStyle(
+                              style: AppType.mono(
+                                size: 10.5,
                                 color: speedMbps != null
                                     ? scheme.statusConnected
                                     : scheme.statusMuted,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w500,
                               ),
                             ),
                           ],
                         ],
                       ),
                     ],
+                  ),
                   ),
                 ),
               ),
@@ -1542,17 +1546,19 @@ class _NodeGrid extends StatelessWidget {
       itemCount: rows.length,
       itemBuilder: (_, i) {
         final p = rows[i];
+        // One clock read per card: `displayPing` used to run three times here.
+        final ping = state.displayPing(p.id);
         return _NodeGridCard(
           key: ValueKey(p.id),
           profile: p,
           selected: interactive && p.id == state.selectedProfileId,
-          ping: state.displayPing(p.id),
+          ping: ping,
           priorityScore: state.smartShowPriority
               ? state.smartPriorityOf(p)?.total
               : null,
           pingPending: state.pingPendingIds.contains(p.id),
-          pingLabel: state.displayPing(p.id) != null
-              ? t.ms(state.displayPing(p.id)!)
+          pingLabel: ping != null
+              ? t.ms(ping)
               : state.isPingStale(p.id)
                   ? (t.isRu ? 'Устар.' : 'Stale')
                   : t.timeout,
@@ -1610,7 +1616,7 @@ class _NodeGridCard extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final pingTint = scheme.pingColor(ping);
     final title = DisplayLabels.node(profile, unnamed: unnamedServer);
-    final radius = BorderRadius.circular(12);
+    final radius = BorderRadius.circular(AppTheme.radius);
     final borderColor = selected
         ? scheme.primary
         : outlined
@@ -1620,7 +1626,7 @@ class _NodeGridCard extends StatelessWidget {
     return RepaintBoundary(
       child: Material(
         color: selected
-            ? scheme.primaryContainer.withValues(alpha: 0.45)
+            ? scheme.primary.withValues(alpha: 0.10)
             : scheme.surfaceContainerHigh,
         shape: RoundedRectangleBorder(
           borderRadius: radius,
@@ -1807,19 +1813,21 @@ class _ProtocolChip extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final fg = muted ? scheme.onSurfaceVariant : scheme.primary;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
       decoration: BoxDecoration(
-        color: fg.withValues(alpha: muted ? 0.10 : 0.16),
-        borderRadius: BorderRadius.circular(8),
+        color: fg.withValues(alpha: muted ? 0.08 : 0.14),
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(
+          color: fg.withValues(alpha: muted ? 0.16 : 0.28),
+        ),
       ),
       child: Text(
         label,
-        style: TextStyle(
+        style: AppType.mono(
+          size: 9.5,
+          weight: FontWeight.w600,
           color: fg,
-          fontSize: 11,
-          fontWeight: FontWeight.w700,
-          letterSpacing: 0.2,
-          height: 1.1,
+          letterSpacing: 0.3,
         ),
       ),
     );

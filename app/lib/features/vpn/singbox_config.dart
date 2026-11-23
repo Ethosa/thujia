@@ -183,9 +183,8 @@ class SingboxConfigBuilder {
         'server_port': serverPort,
         'local_address': localAddress,
         if (preSharedKey.isNotEmpty) 'pre_shared_key': preSharedKey,
-        if (persistentKeepalive != null)
-          'persistent_keepalive_interval': persistentKeepalive,
-        if (mtu != null) 'mtu': mtu,
+        'persistent_keepalive_interval': ?persistentKeepalive,
+        'mtu': ?mtu,
       },
       tag: 'proxy',
       bypassMode: route.bypassMode,

@@ -585,9 +585,9 @@ class ClashMapper {
           'server': server,
           'server_port': port,
           'password': pass,
-          if (idleCheck != null) 'idle_session_check_interval': idleCheck,
-          if (idleTimeout != null) 'idle_session_timeout': idleTimeout,
-          if (minIdle != null) 'min_idle_session': minIdle,
+          'idle_session_check_interval': ?idleCheck,
+          'idle_session_timeout': ?idleTimeout,
+          'min_idle_session': ?minIdle,
           if (padding is List)
             'padding_scheme': padding.map((e) => '$e').toList(),
           if (padding is String && padding.trim().isNotEmpty)
@@ -742,7 +742,7 @@ class ClashMapper {
         p['sid'];
     final tls = <String, dynamic>{
       'enabled': true,
-      if (sni != null) 'server_name': sni,
+      'server_name': ?sni,
       if (_truthy(p['skip-cert-verify']) || _truthy(p['insecure']))
         'insecure': true,
       if (fp != null && '$fp'.isNotEmpty)

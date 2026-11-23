@@ -105,6 +105,13 @@ class DisplaySettingsPage extends StatelessWidget {
                 ),
               ),
               SwitchListTile(
+                secondary: const SettingsLeadingIcon(Icons.view_stream_rounded),
+                title: Text(t.denseUi),
+                subtitle: Text(t.denseUiHint),
+                value: state.denseUi,
+                onChanged: state.setDenseUi,
+              ),
+              SwitchListTile(
                 secondary: const SettingsLeadingIcon(
                   Icons.rounded_corner_rounded,
                 ),
