@@ -330,7 +330,7 @@ SINGBOX_BIN=… XRAY_BIN=… MIHOMO_BIN=… SUB_FILE=sub.txt \
 
 Artifacts are kept on the workflow run for 30 days (Actions → run → Artifacts).
 
-A GitHub Release is published when a commit message contains `[release]`, when a `v*` tag is pushed, or when a manual run has “publish release” enabled. The release body is generated from the commits since the previous `v*` tag, and the same build assets are uploaded together with `SHA256SUMS.txt`. Bump `version:` in [`app/pubspec.yaml`](app/pubspec.yaml) before a stable release; if the tag already exists, the workflow publishes a unique prerelease (`v<version>-<sha>`) instead of moving the old tag. Apple builds are never part of automatic `main` artifacts.
+A GitHub Release is published when a commit **subject** contains `[release]` (the commit body is ignored), when a `v*` tag is pushed, or when a manual run has "publish release" enabled. The release body is generated from the commits since the previous `v*` tag, and the same build assets are uploaded together with `SHA256SUMS.txt`. Bump `version:` in [`app/pubspec.yaml`](app/pubspec.yaml) before a stable release; if the tag already exists, the workflow publishes a unique prerelease (`v<version>-<sha>`) instead of moving the old tag. Apple builds are never part of automatic `main` artifacts.
 
 ### OTA updates
 
