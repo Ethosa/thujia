@@ -23,7 +23,9 @@ fi
 
 # WSL appends the Windows PATH; dart.exe / flutter.bat / cargo.exe must not win.
 # Pinned Go lives in ~/sdk/go (see scripts/linux/ensure-toolchain.sh); rustup in ~/.cargo.
-export PATH="${HOME}/flutter/bin:${HOME}/.cargo/bin:${HOME}/sdk/go/bin:/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+# GitHub Actions exports FLUTTER_ROOT/GOROOT instead; keep those toolchains in
+# front of the WSL defaults or `flutter`/`go` disappear in CI.
+export PATH="${FLUTTER_ROOT:+$FLUTTER_ROOT/bin:}${GOROOT:+$GOROOT/bin:}${HOME}/flutter/bin:${HOME}/.cargo/bin:${HOME}/sdk/go/bin:/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 export PUB_CACHE="${PUB_CACHE:-${HOME}/.pub-cache}"
 export GOTOOLCHAIN="${GOTOOLCHAIN:-local}"
 

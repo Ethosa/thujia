@@ -216,6 +216,23 @@ Without them, Android uses the debug keystore and Apple produces unsigned artifa
 - `APPLE_PROVISION_APP` and `APPLE_PROVISION_TUNNEL_*` (one mobileprovision per appex, base64)
 - Optional notarization later: App Store Connect API key (`APPLE_API_KEY`, issuer, key id) — not used by this workflow yet
 
+## CI and releases
+
+Every push to `main` builds the Windows portable + Inno Setup installer, the
+Linux `.deb` / AppImage / pacman package / portable zip, and the Android
+`arm64-v8a`, `armeabi-v7a`, and universal APKs. The files are attached to the
+workflow run (Actions → the run → Artifacts) for 30 days.
+
+Include `[release]` in the commit message, push a `v*` tag, or run the workflow
+manually with “publish release” enabled to create a GitHub Release. The release
+body is generated from the commits since the previous `v*` tag and the same
+build assets are uploaded. Bump `version:` in `app/pubspec.yaml` before a
+stable release; if the version tag already exists, the workflow publishes a
+unique prerelease (`v<version>-<sha>`) instead of moving the old tag.
+
+Apple builds are kept for tags/manual runs and are not part of the automatic
+main-branch artifacts.
+
 ## Usage
 
 1. Open the app

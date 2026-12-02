@@ -86,3 +86,7 @@ app/android/app/src/main/assets/*.dex
 /META-INF/
 # Design preview renders (regenerate with tool/preview/render_test.dart)
 app/tool/preview/out/
+
+# Local output from .github/scripts/release-meta.sh / release dry runs
+/release-notes.md
+/release-assets/
