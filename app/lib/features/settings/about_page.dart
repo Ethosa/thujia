@@ -4,9 +4,11 @@ import 'package:vpn_mastery/features/vpn/core_router.dart';
 import 'package:vpn_mastery/platform/host.dart';
 import 'package:vpn_mastery/platform/libbox_bridge.dart';
 import 'package:vpn_mastery/services/app_state.dart';
+import 'package:vpn_mastery/services/update_service.dart';
 import 'package:vpn_mastery/widgets/app_page_route.dart';
 import 'package:vpn_mastery/widgets/desktop_narrow.dart';
 import 'package:vpn_mastery/widgets/settings_group.dart';
+import 'package:vpn_mastery/widgets/update_sheet.dart';
 
 class AboutPage extends StatefulWidget {
   const AboutPage({super.key});
@@ -16,8 +18,18 @@ class AboutPage extends StatefulWidget {
 }
 
 class _AboutPageState extends State<AboutPage> {
+  final _updates = UpdateService();
   AboutInfo? _info;
+  UpdateCheck? _update;
+  var _updateChecking = false;
+  String? _updateError;
   var _started = false;
+
+  @override
+  void dispose() {
+    _updates.dispose();
+    super.dispose();
+  }
 
   @override
   void didChangeDependencies() {
@@ -38,6 +50,56 @@ class _AboutPageState extends State<AboutPage> {
       if (!mounted) return;
       setState(() => _info = AboutInfo.unknown());
     }
+    if (mounted) _checkUpdates(silent: true);
+  }
+
+  Future<void> _checkUpdates({bool silent = false}) async {
+    if (_updateChecking) return;
+    setState(() {
+      _updateChecking = true;
+      _updateError = null;
+    });
+    try {
+      final check = await _updates.check();
+      if (!mounted) return;
+      setState(() {
+        _update = check;
+        _updateChecking = false;
+      });
+      if (!silent && !check.hasUpdate) {
+        _snack(AppStateScope.read(context).t.updateUpToDate);
+      }
+    } catch (e) {
+      if (!mounted) return;
+      final message = e.toString();
+      setState(() {
+        _updateChecking = false;
+        _updateError = message;
+      });
+      if (!silent) {
+        _snack(AppStateScope.read(context).t.updateFailed(message));
+      }
+    }
+  }
+
+  Future<void> _openUpdate() async {
+    final check = _update;
+    if (check == null) return;
+    final state = AppStateScope.read(context);
+    await showUpdateSheet(
+      context,
+      check: check,
+      service: _updates,
+      t: state.t,
+      onOpenUrl: state.bridge.openUri,
+    );
+  }
+
+  void _snack(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(text)),
+    );
   }
 
   Widget _logo(double size) {
@@ -130,6 +192,60 @@ class _AboutPageState extends State<AboutPage> {
                 ],
               ),
         cards: [
+          SettingsGroup(
+            title: t.aboutSectionUpdates,
+            icon: Icons.system_update_rounded,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.system_update_rounded, size: 20),
+                title: Text(
+                  _update?.hasUpdate == true
+                      ? t.updateAvailable(_update!.latestVersion)
+                      : t.updateCheck,
+                ),
+                subtitle: Text(
+                  _updateChecking
+                      ? t.updateChecking
+                      : _updateError != null
+                      ? t.updateCheckFailed
+                      : _update?.hasUpdate == true
+                      ? t.updateTapForNotes
+                      : t.updateUpToDate,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: _updateChecking
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Icon(
+                        _update?.hasUpdate == true
+                            ? Icons.chevron_right_rounded
+                            : Icons.refresh_rounded,
+                      ),
+                onTap: _updateChecking
+                    ? null
+                    : () {
+                        if (_update?.hasUpdate == true) {
+                          _openUpdate();
+                        } else {
+                          _checkUpdates();
+                        }
+                      },
+              ),
+              if (_update?.hasUpdate == true)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+                  child: FilledButton.tonalIcon(
+                    onPressed: _updateChecking ? null : _openUpdate,
+                    icon: const Icon(Icons.notes_rounded, size: 18),
+                    label: Text(t.updateWhatNew),
+                  ),
+                ),
+            ],
+          ),
           SettingsGroup(
             title: t.aboutSectionApp,
             icon: Icons.apps_rounded,

@@ -908,6 +908,49 @@ class AppStrings {
   String get aboutTagline => isRu ? 'VPN для телефона' : 'VPN for your phone';
   String get aboutTaglineDesktop =>
       isRu ? 'VPN для компьютера' : 'VPN for your computer';
+  String get aboutSectionUpdates => isRu ? 'Обновления' : 'Updates';
+  String get updateCheck => isRu ? 'Проверить обновления' : 'Check for updates';
+  String get updateChecking => isRu ? 'Проверяем GitHub…' : 'Checking GitHub…';
+  String get updateUpToDate =>
+      isRu ? 'Установлена последняя версия' : 'You are up to date';
+  String get updateCheckFailed =>
+      isRu ? 'Не удалось проверить обновления' : 'Could not check for updates';
+  String updateAvailable(String version) =>
+      isRu ? 'Доступна версия $version' : 'Version $version is available';
+  String get updateTapForNotes =>
+      isRu ? 'Нажмите, чтобы посмотреть изменения' : 'Tap to read the changes';
+  String get updateWhatNew => isRu ? 'Что нового' : 'What’s new';
+  String get updateLater => isRu ? 'Позже' : 'Later';
+  String get updateInstall =>
+      isRu ? 'Скачать и установить' : 'Download and install';
+  String updateDownloading(int percent) =>
+      isRu ? 'Скачиваем… $percent%' : 'Downloading… $percent%';
+  String get updateVerifying =>
+      isRu ? 'Проверяем SHA-256…' : 'Verifying SHA-256…';
+  String get updateInstalling =>
+      isRu ? 'Запускаем установщик…' : 'Starting the installer…';
+  String get updateInstallStarted => isRu
+      ? 'Установщик открыт. Подтвердите установку.'
+      : 'Installer opened. Confirm the installation.';
+  String get updatePermissionRequired => isRu
+      ? 'Разрешите установку из этого источника и нажмите «Установить» ещё раз.'
+      : 'Allow installs from this source, then tap Install again.';
+  String get updateOpened =>
+      isRu ? 'Файл открыт в системе.' : 'The file was opened.';
+  String get updateRestartRequired => isRu
+      ? 'Обновление загружено. Перезапустите приложение.'
+      : 'Update downloaded. Restart the app.';
+  String get updateNoAsset => isRu
+      ? 'В этом релизе нет файла для вашей платформы.'
+      : 'This release has no file for your platform.';
+  String get updateNoNotes =>
+      isRu ? 'В релизе нет описания изменений.' : 'No release notes provided.';
+  String updateCurrentVersion(String version) =>
+      isRu ? 'Сейчас: $version' : 'Current: $version';
+  String get updateOpenRelease =>
+      isRu ? 'Открыть страницу релиза' : 'Open release page';
+  String updateFailed(String message) =>
+      isRu ? 'Не удалось обновить: $message' : 'Update failed: $message';
   String get techSectionTun => 'TUN';
   String get techSectionDns => 'DNS';
   String get techSectionAdvanced => isRu ? 'Дополнительно' : 'Advanced';

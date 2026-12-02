@@ -665,6 +665,61 @@ class MainActivity : FlutterFragmentActivity() {
                             result.error("OPEN_URI", e.message, null)
                         }
                     }
+                    "supportedAbis" -> {
+                        result.success(Build.SUPPORTED_ABIS.toList())
+                    }
+                    "installApk" -> {
+                        val path = call.argument<String>("path")
+                        if (path.isNullOrBlank()) {
+                            result.error("NO_APK", "Missing APK path", null)
+                            return@setMethodCallHandler
+                        }
+                        val apk = File(path)
+                        if (!apk.isFile) {
+                            result.error("NO_APK", "APK not found: $path", null)
+                            return@setMethodCallHandler
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                            !packageManager.canRequestPackageInstalls()
+                        ) {
+                            try {
+                                startActivity(
+                                    Intent(
+                                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                        Uri.parse("package:$packageName"),
+                                    ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) },
+                                )
+                                result.success("permission")
+                            } catch (e: Exception) {
+                                result.error("INSTALL_PERMISSION", e.message, null)
+                            }
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            val uri = FileProvider.getUriForFile(
+                                this,
+                                "$packageName.fileprovider",
+                                apk,
+                            )
+                            startActivity(
+                                Intent(Intent.ACTION_VIEW).apply {
+                                    setDataAndType(
+                                        uri,
+                                        "application/vnd.android.package-archive",
+                                    )
+                                    addFlags(
+                                        Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                            Intent.FLAG_ACTIVITY_NEW_TASK,
+                                    )
+                                },
+                            )
+                            DiagLog.i("MainActivity", "installApk ${apk.name}")
+                            result.success("started")
+                        } catch (e: Exception) {
+                            DiagLog.e("MainActivity", "installApk failed: ${e.message}")
+                            result.error("INSTALL_APK", e.message, null)
+                        }
+                    }
                     "takePendingAction" -> {
                         result.success(PendingAppAction.take())
                     }
