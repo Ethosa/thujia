@@ -141,6 +141,16 @@ jobs:
         run: bash scripts/ci/setup-android-signing.sh
       - name: Build APKs (arm64-v8a, armeabi-v7a, universal)
         run: bash scripts/build-apk.sh all
+      - name: Verify APK set
+        run: |
+          set -euo pipefail
+          ver="$(sed -n 's/^version:[[:space:]]*\([0-9][^+[:space:]]*\).*/\1/p' app/pubspec.yaml | head -n1)"
+          for label in arm64-v8a armeabi-v7a universal; do
+            test -f "dist/$ver/thujia-$ver-$label.apk" || {
+              echo "Missing APK for $label" >&2
+              exit 1
+            }
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: thujia-android
@@ -194,6 +204,20 @@ jobs:
         run: |
           ver="$(sed -n 's/^version:[[:space:]]*\([0-9][^+[:space:]]*\).*/\1/p' app/pubspec.yaml | head -n1)"
           (cd "dist/$ver" && zip -qr "thujia-$ver-linux-amd64.zip" "thujia-$ver-linux-amd64")
+      - name: Verify Linux asset set
+        run: |
+          set -euo pipefail
+          ver="$(sed -n 's/^version:[[:space:]]*\([0-9][^+[:space:]]*\).*/\1/p' app/pubspec.yaml | head -n1)"
+          for name in \
+            "thujia-$ver-linux-amd64.deb" \
+            "thujia-$ver-linux-amd64.AppImage" \
+            "thujia-$ver-linux-amd64.pkg.tar.zst" \
+            "thujia-$ver-linux-amd64.zip"; do
+            test -f "dist/$ver/$name" || {
+              echo "Missing Linux asset: $name" >&2
+              exit 1
+            }
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: thujia-linux
@@ -241,13 +265,17 @@ jobs:
         shell: pwsh
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-windows.ps1
-      - name: Zip portable folder
+      - name: Zip portable folder and verify installer
         shell: pwsh
         run: |
           $line = Select-String -Path app/pubspec.yaml -Pattern '^version:\s*([0-9][^\s+]*)' | Select-Object -First 1
           $ver = $line.Matches[0].Groups[1].Value
           $dir = "dist\$ver\thujia-$ver-windows-x64"
           Compress-Archive -Path $dir -DestinationPath "dist\$ver\thujia-$ver-windows-x64.zip" -Force
+          $setup = "dist\$ver\thujia-$ver-windows-x64-setup.exe"
+          if (-not (Test-Path $setup)) {
+            throw "Missing Windows installer: $setup"
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: thujia-windows
