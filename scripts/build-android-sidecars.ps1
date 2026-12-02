@@ -33,29 +33,33 @@ $targets = [ordered]@{
 }
 $names = if ($Target -eq 'all') { @($targets.Keys) } else { @($Target) }
 
+function Set-AndroidCgo {
+    param([Parameter(Mandatory = $true)][string]$Arch)
+    $env:CGO_ENABLED = '0'
+    $env:CC = ''
+    if ($Arch -ne 'arm') { return }
+    # Go's android/arm PIE link needs external linking -> cgo + NDK clang.
+    $ndk = $env:ANDROID_NDK_HOME
+    if (-not $ndk) { $ndk = $env:ANDROID_NDK_ROOT }
+    if (-not $ndk) {
+        throw 'ANDROID_NDK_HOME required for armeabi-v7a cgo linking'
+    }
+    $cc = Join-Path $ndk 'toolchains\llvm\prebuilt\windows-x86_64\bin\armv7a-linux-androideabi26-clang.cmd'
+    if (-not (Test-Path $cc)) {
+        $cc = Join-Path $ndk 'toolchains\llvm\prebuilt\windows-x86_64\bin\armv7a-linux-androideabi26-clang.exe'
+    }
+    if (-not (Test-Path $cc)) { throw "Missing NDK armv7 clang: $cc" }
+    $env:CGO_ENABLED = '1'
+    $env:CC = $cc
+}
+
 foreach ($name in $names) {
     $t = $targets[$name]
     $out = Join-Path $Root "app\android\app\src\main\jniLibs\$($t.Abi)"
     New-Item -ItemType Directory -Force $out | Out-Null
-    $env:CGO_ENABLED = '0'
-    $env:CC = ''
     $env:GOOS = 'android'
     $env:GOARCH = $t.Arch
-    if ($t.Arch -eq 'arm') {
-        # Go's android/arm PIE link needs external linking -> cgo + NDK clang.
-        $ndk = $env:ANDROID_NDK_HOME
-        if (-not $ndk) { $ndk = $env:ANDROID_NDK_ROOT }
-        if (-not $ndk) {
-            throw 'ANDROID_NDK_HOME required for armeabi-v7a qWDTT cgo linking'
-        }
-        $cc = Join-Path $ndk 'toolchains\llvm\prebuilt\windows-x86_64\bin\armv7a-linux-androideabi26-clang.cmd'
-        if (-not (Test-Path $cc)) {
-            $cc = Join-Path $ndk 'toolchains\llvm\prebuilt\windows-x86_64\bin\armv7a-linux-androideabi26-clang.exe'
-        }
-        if (-not (Test-Path $cc)) { throw "Missing NDK armv7 clang: $cc" }
-        $env:CGO_ENABLED = '1'
-        $env:CC = $cc
-    }
+    Set-AndroidCgo -Arch $t.Arch
 
     Push-Location (Join-Path $Root 'third_party\qwdtt\go_client')
     try {
@@ -63,8 +67,8 @@ foreach ($name in $names) {
             -o (Join-Path $out 'libqwdtt.so') .
         if ($LASTEXITCODE -ne 0) { throw "qWDTT build failed for $($t.Abi)" }
     } finally { Pop-Location }
-    $env:CGO_ENABLED = '0'
-    $env:CC = ''
+
+    Set-AndroidCgo -Arch $t.Arch
 
     Push-Location $openflux
     try {

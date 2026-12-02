@@ -8,6 +8,29 @@ set -euo pipefail
 need go
 bash "$ROOT/scripts/ci/fetch-openflux.sh"
 
+# Go's android/arm PIE link needs external linking -> cgo + NDK clang.
+# arm64/amd64 stay pure Go so the sidecars remain small.
+android_cgo() {
+  if [[ "$1" == "arm" ]]; then echo 1; else echo 0; fi
+}
+
+android_cc() {
+  if [[ "$1" != "arm" ]]; then echo ""; return 0; fi
+  local ndk="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}"
+  if [[ -z "$ndk" ]]; then
+    echo "ERROR: ANDROID_NDK_HOME required for armeabi-v7a cgo linking" >&2
+    return 1
+  fi
+  local host_tag="linux-x86_64"
+  [[ "$(uname -s)" == "Darwin" ]] && host_tag="darwin-x86_64"
+  local cc="$ndk/toolchains/llvm/prebuilt/$host_tag/bin/armv7a-linux-androideabi26-clang"
+  if [[ ! -x "$cc" ]]; then
+    echo "ERROR: missing NDK armv7 clang: $cc" >&2
+    return 1
+  fi
+  echo "$cc"
+}
+
 abis=(arm64-v8a armeabi-v7a x86_64)
 for abi in "${abis[@]}"; do
   case "$abi" in
@@ -22,25 +45,8 @@ for abi in "${abis[@]}"; do
   echo "Building qWDTT $QWDTT_VERSION for $abi"
   (
     cd "$ROOT/third_party/qwdtt/go_client"
-    # Go's android/arm PIE link needs external linking, which means cgo + the
-    # NDK clang wrapper. arm64/amd64 stay pure Go so the sidecar remains small.
-    cgo=0
-    cc=""
-    if [[ "$goarch" == "arm" ]]; then
-      cgo=1
-      ndk="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}"
-      if [[ -z "$ndk" ]]; then
-        echo "ERROR: ANDROID_NDK_HOME required for armeabi-v7a qWDTT cgo linking" >&2
-        exit 1
-      fi
-      host_tag="linux-x86_64"
-      [[ "$(uname -s)" == "Darwin" ]] && host_tag="darwin-x86_64"
-      cc="$ndk/toolchains/llvm/prebuilt/$host_tag/bin/armv7a-linux-androideabi26-clang"
-      if [[ ! -x "$cc" ]]; then
-        echo "ERROR: missing NDK armv7 clang: $cc" >&2
-        exit 1
-      fi
-    fi
+    cgo="$(android_cgo "$goarch")"
+    cc="$(android_cc "$goarch")"
     CGO_ENABLED="$cgo" CC="$cc" GOOS=android GOARCH="$goarch" \
       go build -trimpath -buildmode=pie -ldflags="-s -w -checklinkname=0" \
       -o "$out/libqwdtt.so" .
@@ -52,7 +58,9 @@ for abi in "${abis[@]}"; do
     cp "$ROOT/third_party/openflux/dns_android.go" ./dns_android.go
     # -checklinkname=0: Go 1.26 dropped net.zoneCache; anet v0.0.5 still
     # references it. The cache update is a no-op; the binary still links.
-    CGO_ENABLED=0 GOOS=android GOARCH="$goarch" \
+    cgo="$(android_cgo "$goarch")"
+    cc="$(android_cc "$goarch")"
+    CGO_ENABLED="$cgo" CC="$cc" GOOS=android GOARCH="$goarch" \
       go build -trimpath -buildmode=pie -ldflags="-s -w -checklinkname=0" \
       -o "$out/libopenflux.so" .
   )
