@@ -5,6 +5,7 @@
 #   .\scripts\build-apk.ps1 arm
 #   .\scripts\build-apk.ps1 x64
 #   .\scripts\build-apk.ps1 universal    # arm + arm64 + x64
+#   .\scripts\build-apk.ps1 splits       # arm64 + arm (no universal/x64)
 #   .\scripts\build-apk.ps1 all          # four APKs
 #
 # Output: dist/<version>/thujia-<version>-<abi>.apk
@@ -16,7 +17,7 @@
 
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('arm64', 'arm', 'x64', 'universal', 'all')]
+    [ValidateSet('arm64', 'arm', 'x64', 'universal', 'splits', 'all')]
     [string]$Target = 'arm64'
 )
 
@@ -108,7 +109,13 @@ function Invoke-ApkBuild([string]$Name) {
 
 $original = (Select-String -Path $Props -Pattern '^thujiaAbis=(.*)$').Matches[0].Groups[1].Value
 try {
-    $names = if ($Target -eq 'all') { @('arm64', 'arm', 'x64', 'universal') } else { @($Target) }
+    $names = if ($Target -eq 'all') {
+        @('arm64', 'arm', 'x64', 'universal')
+    } elseif ($Target -eq 'splits') {
+        @('arm64', 'arm')
+    } else {
+        @($Target)
+    }
     foreach ($n in $names) { Invoke-ApkBuild $n }
 } finally {
     Set-ThujiaAbis $original

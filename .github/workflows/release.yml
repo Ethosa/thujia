@@ -78,6 +78,23 @@ jobs:
       - name: Load pinned versions
         shell: bash
         run: grep -E '^[A-Z0-9_]+=' .github/versions.env >> "$GITHUB_ENV"
+      - name: Detect release build
+        id: mode
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_MESSAGE: ${{ github.event.head_commit.message }}
+          PUBLISH_RELEASE: ${{ github.event.inputs.publish_release }}
+        run: |
+          set -euo pipefail
+          release=false
+          if [[ "$GITHUB_REF" == refs/tags/v* ]] ||
+             [[ "$EVENT_NAME" == "push" && "$HEAD_MESSAGE" == *"[release]"* ]] ||
+             [[ "$EVENT_NAME" == "workflow_dispatch" && "$PUBLISH_RELEASE" == "true" ]]; then
+            release=true
+          fi
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "Release build: $release"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -139,18 +156,28 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: bash scripts/ci/setup-android-signing.sh
-      - name: Build APKs (arm64-v8a, armeabi-v7a, universal)
-        run: bash scripts/build-apk.sh all
+      - name: Build APKs (arm64-v8a + armeabi-v7a)
+        run: bash scripts/build-apk.sh splits
+      - name: Build universal APK (release only)
+        if: steps.mode.outputs.release == 'true'
+        run: bash scripts/build-apk.sh universal
       - name: Verify APK set
+        env:
+          RELEASE_BUILD: ${{ steps.mode.outputs.release }}
         run: |
           set -euo pipefail
           ver="$(sed -n 's/^version:[[:space:]]*\([0-9][^+[:space:]]*\).*/\1/p' app/pubspec.yaml | head -n1)"
-          for label in arm64-v8a armeabi-v7a universal; do
+          labels=(arm64-v8a armeabi-v7a)
+          if [[ "$RELEASE_BUILD" == "true" ]]; then
+            labels+=(universal)
+          fi
+          for label in "${labels[@]}"; do
             test -f "dist/$ver/thujia-$ver-$label.apk" || {
               echo "Missing APK for $label" >&2
               exit 1
             }
           done
+          ls -lh "dist/$ver"/*.apk
       - uses: actions/upload-artifact@v4
         with:
           name: thujia-android

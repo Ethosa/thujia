@@ -51,6 +51,7 @@ Without a keystore, `flutter build apk --release` still builds but signs with th
 bash scripts/build-apk.sh              # arm64
 bash scripts/build-apk.sh arm
 bash scripts/build-apk.sh universal
+bash scripts/build-apk.sh splits       # arm64 + arm (no universal)
 bash scripts/build-apk.sh all          # arm64 + arm + universal
 ```
 
@@ -220,8 +221,9 @@ Without them, Android uses the debug keystore and Apple produces unsigned artifa
 
 Every push to `main` builds the Windows portable + Inno Setup installer, the
 Linux `.deb` / AppImage / pacman package / portable zip, and the Android
-`arm64-v8a`, `armeabi-v7a`, and universal APKs. The files are attached to the
-workflow run (Actions → the run → Artifacts) for 30 days.
+`arm64-v8a` and `armeabi-v7a` APKs. Release builds also add the universal APK,
+so the always-on artifacts stay smaller. The files are attached to the workflow
+run (Actions → the run → Artifacts) for 30 days.
 
 Include `[release]` in the commit message, push a `v*` tag, or run the workflow
 manually with “publish release” enabled to create a GitHub Release. The release

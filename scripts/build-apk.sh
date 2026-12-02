@@ -5,6 +5,7 @@
 #   bash scripts/build-apk.sh              # arm64
 #   bash scripts/build-apk.sh arm
 #   bash scripts/build-apk.sh universal
+#   bash scripts/build-apk.sh splits       # arm64 + arm (no universal)
 #   bash scripts/build-apk.sh all          # arm64 + arm + universal (no x64-only)
 #
 # Output: dist/<version>/thujia-<version>-<abi>.apk
@@ -125,11 +126,16 @@ case "$TARGET" in
       build_one "$n"
     done
     ;;
+  splits)
+    for n in arm64 arm; do
+      build_one "$n"
+    done
+    ;;
   arm64|arm|x64|universal)
     build_one "$TARGET"
     ;;
   *)
-    echo "Usage: $0 [arm64|arm|x64|universal|all]" >&2
+    echo "Usage: $0 [arm64|arm|x64|universal|splits|all]" >&2
     exit 1
     ;;
 esac
