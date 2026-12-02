@@ -92,6 +92,10 @@ jobs:
           channel: stable
           cache: true
       - uses: android-actions/setup-android@v3
+        with:
+          # The runner image no longer ships the obsolete `tools` package that
+          # the action installs by default; platform-tools is enough.
+          packages: platform-tools
       - uses: nttld/setup-ndk@v1
         id: setup-ndk
         with:

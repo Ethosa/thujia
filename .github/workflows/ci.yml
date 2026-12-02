@@ -110,6 +110,10 @@ jobs:
           channel: stable
           cache: true
       - uses: android-actions/setup-android@v3
+        with:
+          # New runner images dropped the obsolete `tools` SDK package; do not
+          # let the action's default package list fail the whole job.
+          packages: platform-tools
       - uses: nttld/setup-ndk@v1
         id: setup-ndk
         with:
