@@ -37,18 +37,24 @@ function Set-AndroidCgo {
     param([Parameter(Mandatory = $true)][string]$Arch)
     $env:CGO_ENABLED = '0'
     $env:CC = ''
-    if ($Arch -ne 'arm') { return }
-    # Go's android/arm PIE link needs external linking -> cgo + NDK clang.
+    $triple = switch ($Arch) {
+        'arm' { 'armv7a-linux-androideabi26' }
+        'amd64' { 'x86_64-linux-android26' }
+        default { '' }
+    }
+    if (-not $triple) { return }
+    # Go's android/arm and android/amd64 PIE links need external linking.
     $ndk = $env:ANDROID_NDK_HOME
     if (-not $ndk) { $ndk = $env:ANDROID_NDK_ROOT }
     if (-not $ndk) {
-        throw 'ANDROID_NDK_HOME required for armeabi-v7a cgo linking'
+        throw 'ANDROID_NDK_HOME required for Android cgo linking'
     }
-    $cc = Join-Path $ndk 'toolchains\llvm\prebuilt\windows-x86_64\bin\armv7a-linux-androideabi26-clang.cmd'
+    $bin = Join-Path $ndk 'toolchains\llvm\prebuilt\windows-x86_64\bin'
+    $cc = Join-Path $bin "$triple-clang.cmd"
     if (-not (Test-Path $cc)) {
-        $cc = Join-Path $ndk 'toolchains\llvm\prebuilt\windows-x86_64\bin\armv7a-linux-androideabi26-clang.exe'
+        $cc = Join-Path $bin "$triple-clang.exe"
     }
-    if (-not (Test-Path $cc)) { throw "Missing NDK armv7 clang: $cc" }
+    if (-not (Test-Path $cc)) { throw "Missing NDK clang: $cc" }
     $env:CGO_ENABLED = '1'
     $env:CC = $cc
 }

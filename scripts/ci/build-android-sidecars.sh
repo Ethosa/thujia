@@ -8,24 +8,32 @@ set -euo pipefail
 need go
 bash "$ROOT/scripts/ci/fetch-openflux.sh"
 
-# Go's android/arm PIE link needs external linking -> cgo + NDK clang.
-# arm64/amd64 stay pure Go so the sidecars remain small.
+# Go's android/arm and android/amd64 PIE links need external linking -> cgo +
+# NDK clang. arm64 links without cgo, so it stays a small pure-Go binary.
 android_cgo() {
-  if [[ "$1" == "arm" ]]; then echo 1; else echo 0; fi
+  case "$1" in
+    arm|amd64) echo 1 ;;
+    *) echo 0 ;;
+  esac
 }
 
 android_cc() {
-  if [[ "$1" != "arm" ]]; then echo ""; return 0; fi
+  local triple=""
+  case "$1" in
+    arm) triple="armv7a-linux-androideabi26" ;;
+    amd64) triple="x86_64-linux-android26" ;;
+    *) echo ""; return 0 ;;
+  esac
   local ndk="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}"
   if [[ -z "$ndk" ]]; then
-    echo "ERROR: ANDROID_NDK_HOME required for armeabi-v7a cgo linking" >&2
+    echo "ERROR: ANDROID_NDK_HOME required for $1 cgo linking" >&2
     return 1
   fi
   local host_tag="linux-x86_64"
   [[ "$(uname -s)" == "Darwin" ]] && host_tag="darwin-x86_64"
-  local cc="$ndk/toolchains/llvm/prebuilt/$host_tag/bin/armv7a-linux-androideabi26-clang"
+  local cc="$ndk/toolchains/llvm/prebuilt/$host_tag/bin/$triple-clang"
   if [[ ! -x "$cc" ]]; then
-    echo "ERROR: missing NDK armv7 clang: $cc" >&2
+    echo "ERROR: missing NDK clang: $cc" >&2
     return 1
   fi
   echo "$cc"
