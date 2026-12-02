@@ -38,8 +38,24 @@ foreach ($name in $names) {
     $out = Join-Path $Root "app\android\app\src\main\jniLibs\$($t.Abi)"
     New-Item -ItemType Directory -Force $out | Out-Null
     $env:CGO_ENABLED = '0'
+    $env:CC = ''
     $env:GOOS = 'android'
     $env:GOARCH = $t.Arch
+    if ($t.Arch -eq 'arm') {
+        # Go's android/arm PIE link needs external linking -> cgo + NDK clang.
+        $ndk = $env:ANDROID_NDK_HOME
+        if (-not $ndk) { $ndk = $env:ANDROID_NDK_ROOT }
+        if (-not $ndk) {
+            throw 'ANDROID_NDK_HOME required for armeabi-v7a qWDTT cgo linking'
+        }
+        $cc = Join-Path $ndk 'toolchains\llvm\prebuilt\windows-x86_64\bin\armv7a-linux-androideabi26-clang.cmd'
+        if (-not (Test-Path $cc)) {
+            $cc = Join-Path $ndk 'toolchains\llvm\prebuilt\windows-x86_64\bin\armv7a-linux-androideabi26-clang.exe'
+        }
+        if (-not (Test-Path $cc)) { throw "Missing NDK armv7 clang: $cc" }
+        $env:CGO_ENABLED = '1'
+        $env:CC = $cc
+    }
 
     Push-Location (Join-Path $Root 'third_party\qwdtt\go_client')
     try {
@@ -47,6 +63,8 @@ foreach ($name in $names) {
             -o (Join-Path $out 'libqwdtt.so') .
         if ($LASTEXITCODE -ne 0) { throw "qWDTT build failed for $($t.Abi)" }
     } finally { Pop-Location }
+    $env:CGO_ENABLED = '0'
+    $env:CC = ''
 
     Push-Location $openflux
     try {

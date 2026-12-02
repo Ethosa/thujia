@@ -22,7 +22,26 @@ for abi in "${abis[@]}"; do
   echo "Building qWDTT $QWDTT_VERSION for $abi"
   (
     cd "$ROOT/third_party/qwdtt/go_client"
-    CGO_ENABLED=0 GOOS=android GOARCH="$goarch" \
+    # Go's android/arm PIE link needs external linking, which means cgo + the
+    # NDK clang wrapper. arm64/amd64 stay pure Go so the sidecar remains small.
+    cgo=0
+    cc=""
+    if [[ "$goarch" == "arm" ]]; then
+      cgo=1
+      ndk="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}"
+      if [[ -z "$ndk" ]]; then
+        echo "ERROR: ANDROID_NDK_HOME required for armeabi-v7a qWDTT cgo linking" >&2
+        exit 1
+      fi
+      host_tag="linux-x86_64"
+      [[ "$(uname -s)" == "Darwin" ]] && host_tag="darwin-x86_64"
+      cc="$ndk/toolchains/llvm/prebuilt/$host_tag/bin/armv7a-linux-androideabi26-clang"
+      if [[ ! -x "$cc" ]]; then
+        echo "ERROR: missing NDK armv7 clang: $cc" >&2
+        exit 1
+      fi
+    fi
+    CGO_ENABLED="$cgo" CC="$cc" GOOS=android GOARCH="$goarch" \
       go build -trimpath -buildmode=pie -ldflags="-s -w -checklinkname=0" \
       -o "$out/libqwdtt.so" .
   )
