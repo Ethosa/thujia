@@ -65,7 +65,6 @@ aarLibAbis.forEach { (core, aar) ->
     }
 }
 val sidecarCores = mapOf(
-    "mieru" to "libmieru.so",
     "qwdtt" to "libqwdtt.so",
     "csqtt" to "libcsqtt.so",
     "openflux" to "libopenflux.so",

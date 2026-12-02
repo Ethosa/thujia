@@ -97,7 +97,59 @@ void main() {
       expect(points.preferredProtocol, 4);
       expect(points.reliability, 4);
       expect(points.total, 19);
-      expect(points.explain(russian: true), contains('Приоритет 19'));
+      expect(points.protocolPoints, 6);
+      expect(points.countryPoints, 4);
+      expect(points.explain(russian: true), contains('19/21'));
+      expect(
+        points.explain(russian: true),
+        '19/21 · пинг +5 · протокол +6 · страна +4 · история +4',
+      );
+    });
+
+    test('history fades so a recovered node can climb back', () {
+      final start = DateTime(2026, 1, 1);
+      final half = decaySmartHistory(
+        successes: 10,
+        failures: 4,
+        updatedAt: start,
+        now: start.add(const Duration(days: 14)),
+      );
+      expect(half.successes, 5);
+      expect(half.failures, 2);
+
+      final old = decaySmartHistory(
+        successes: 0,
+        failures: 3,
+        updatedAt: start,
+        now: start.add(const Duration(days: 60)),
+      );
+      expect(old.failures, 0);
+
+      final legacy = decaySmartHistory(successes: 2, failures: 1);
+      expect(legacy.successes, 2);
+      expect(legacy.failures, 1);
+
+      final clamped = decaySmartHistory(
+        successes: -5,
+        failures: 1000,
+        updatedAt: start,
+        now: start,
+      );
+      expect(clamped.successes, 0);
+      expect(clamped.failures, 100);
+    });
+
+    test('slow paths earn penalties instead of tying with fast paths', () {
+      int latency(int ms) => smartPriorityFor(
+        profile: nl,
+        sample: PathSample(meanMs: ms),
+        countryMode: SmartCountryMode.exclude,
+        selectedCountries: {'RU'},
+      ).latency;
+      expect(latency(400), 0);
+      expect(latency(850), -2);
+      expect(latency(1200), -4);
+      expect(latency(2500), -6);
     });
 
     test('failed path remains worse despite favorite bonuses', () {

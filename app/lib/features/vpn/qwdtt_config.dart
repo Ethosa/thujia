@@ -4,6 +4,7 @@ import 'package:vpn_mastery/features/subscription/qwdtt_uri.dart';
 import 'package:vpn_mastery/models/profile.dart';
 import 'package:vpn_mastery/services/app_bypass.dart';
 import 'package:vpn_mastery/services/geo_route.dart';
+import 'package:vpn_mastery/services/local_proxy_auth.dart';
 import 'package:vpn_mastery/services/tun_tech_options.dart';
 
 class QwdttConfigBuilder {
@@ -49,6 +50,13 @@ class QwdttConfigBuilder {
       'anonymous',
       '-captcha-mode',
       'auto',
+      if (LocalProxyAuth.current != null) ...{
+        '-socks-auth',
+        '-socks-user',
+        LocalProxyAuth.current!.username,
+        '-socks-pass',
+        LocalProxyAuth.current!.password,
+      },
     ];
   }
 
@@ -63,8 +71,8 @@ class QwdttConfigBuilder {
     if (!QwdttUri.isConnectable(profile)) {
       throw StateError('qWDTT profile missing peer/hashes/password');
     }
-    final policy = route ??
-        RoutePolicy(bypassMode: bypassMode, packages: bypassPackages);
+    final policy =
+        route ?? RoutePolicy(bypassMode: bypassMode, packages: bypassPackages);
     final ob = profile.outbound;
     final udp = udpPortForSocks(socksListenPort);
     return jsonEncode({
@@ -76,6 +84,11 @@ class QwdttConfigBuilder {
           : int.tryParse('${ob['workers'] ?? ''}') ?? 16,
       'socks_port': socksListenPort,
       'udp_listen_port': udp,
+      if (LocalProxyAuth.current != null)
+        '_thujia_socks_auth': {
+          'username': LocalProxyAuth.current!.username,
+          'password': LocalProxyAuth.current!.password,
+        },
       if (policy.bypassMode != AppBypassMode.off && policy.packages.isNotEmpty)
         '_thujia_bypass': {
           'mode': policy.bypassMode.name,

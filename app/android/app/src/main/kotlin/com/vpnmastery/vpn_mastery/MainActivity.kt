@@ -2,6 +2,9 @@ package com.vpnmastery.vpn_mastery
 
 import android.Manifest
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -21,12 +24,14 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PersistableBundle
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import androidx.core.app.ActivityCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
+import android.view.WindowManager
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -42,6 +47,7 @@ import java.util.concurrent.Executors
 
 class MainActivity : FlutterFragmentActivity() {
     private val methodChannelName = "com.vpnmastery.vpn_mastery/vpn"
+    private var secureScreenCount = 0
     private val eventChannelName = "com.vpnmastery.vpn_mastery/vpn_status"
     private val pendingChannelName = "com.vpnmastery.vpn_mastery/pending_action"
     private val prepareRequestCode = 0x564E
@@ -70,6 +76,7 @@ class MainActivity : FlutterFragmentActivity() {
     private var sysfsScanAt = 0L
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     @Volatile private var validatedUnderlyingNetwork: Network? = null
+    private var validatedFingerprint: String? = null
 
     /**
      * PackageManager lookups, icon rasterising and diag snapshots are far too
@@ -197,6 +204,60 @@ class MainActivity : FlutterFragmentActivity() {
                     "requestNotificationPermission" -> {
                         requestNotificationPermissionIfNeeded(result)
                     }
+                    "setSecureScreen" -> {
+                        val secure = call.argument<Boolean>("secure") ?: false
+                        secureScreenCount = (secureScreenCount + if (secure) 1 else -1)
+                            .coerceAtLeast(0)
+                        if (secureScreenCount > 0) {
+                            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                        } else {
+                            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                        }
+                        result.success(null)
+                    }
+                    "getSecurePref" -> {
+                        val key = call.argument<String>("key")
+                        if (key == null ||
+                            !key.matches(Regex("[A-Za-z0-9_.-]{1,64}"))
+                        ) {
+                            result.success(null)
+                            return@setMethodCallHandler
+                        }
+                        result.success(SecurePrefs.get(this, key))
+                    }
+                    "setSecurePref" -> {
+                        val key = call.argument<String>("key")
+                        if (key == null ||
+                            !key.matches(Regex("[A-Za-z0-9_.-]{1,64}"))
+                        ) {
+                            result.success(null)
+                            return@setMethodCallHandler
+                        }
+                        val ok = SecurePrefs.set(
+                            this,
+                            key,
+                            call.argument<String>("value"),
+                        )
+                        result.success(ok)
+                    }
+                    "copySensitive" -> {
+                        val text = call.argument<String>("text").orEmpty()
+                        if (text.isEmpty()) {
+                            result.success(null)
+                            return@setMethodCallHandler
+                        }
+                        val cm = getSystemService(ClipboardManager::class.java)
+                        val clip = ClipData.newPlainText("Thujia", text)
+                        if (Build.VERSION.SDK_INT >= 33) {
+                            // Android 13+ hides the preview and keeps this
+                            // clipboard item out of the visible history.
+                            clip.description.extras = PersistableBundle().apply {
+                                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                            }
+                        }
+                        cm.setPrimaryClip(clip)
+                        result.success(null)
+                    }
                     "start" -> {
                         val config = call.argument<String>("config")
                         val title = call.argument<String>("title") ?: "Thujia"
@@ -214,7 +275,6 @@ class MainActivity : FlutterFragmentActivity() {
                             coreId != "amneziaWg" &&
                             coreId != "trusttunnel" &&
                             coreId != "olcrtc" &&
-                            coreId != "mieru" &&
                             coreId != "qwdtt" &&
                             coreId != "csqtt" &&
                             coreId != "openflux" &&
@@ -243,7 +303,7 @@ class MainActivity : FlutterFragmentActivity() {
                         val token = ++startToken
                         val startDelayMs = when (coreId) {
                             "xray", "amneziaWg", "trusttunnel", "olcrtc",
-                            "mieru", "qwdtt", "csqtt", "openflux", "mihomo",
+                            "qwdtt", "csqtt", "openflux", "mihomo",
                             -> 350L
                             else -> 150L
                         }
@@ -742,7 +802,6 @@ class MainActivity : FlutterFragmentActivity() {
             CoreVersions.TRUSTTUNNEL,
         )
         add("olcrtc", "olcRTC", "olcrtc-gojni-arm64.so", CoreVersions.OLCRTC, "olcrtc_version", asset = true)
-        add("mieru", "Mieru", "libmieru.so", CoreVersions.MIERU)
         add("qwdtt", "qWDTT", "libqwdtt.so", CoreVersions.QWDTT)
         add("csqtt", "CSQTT", "libcsqtt.so", CoreVersions.CSQTT)
         add("openflux", "OpenFlux", "libopenflux.so", CoreVersions.OPENFLUX)
@@ -785,9 +844,9 @@ class MainActivity : FlutterFragmentActivity() {
                 .ifBlank { "unknown" },
             "abi" to (Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"),
             "abis" to Build.SUPPORTED_ABIS.joinToString(", "),
-            "cores" to "sing-box · Xray · Mihomo · AWG · TrustTunnel · olcRTC · Mieru · qWDTT · CSQTT",
+            "cores" to "sing-box (+Mieru) · Xray · Mihomo · AWG · TrustTunnel · olcRTC · qWDTT · CSQTT",
             "protocols" to "VLESS, VMess, Trojan, SS, HY2, WG, Naive, AnyTLS, TUIC, AWG, TrustTunnel, olcRTC, Mieru, qWDTT, CSQTT, MTProto",
-            "processes" to "main · :xray · :awg · :tt · :olcrtc · :mieru · :qwdtt · :csqtt · :openflux · :mihomo · :probe · :probeBox",
+            "processes" to "main · :xray · :awg · :tt · :olcrtc · :qwdtt · :csqtt · :openflux · :mihomo · :probe · :probeBox",
             "flutterEmbedding" to "2",
         )
     }
@@ -903,6 +962,7 @@ class MainActivity : FlutterFragmentActivity() {
             override fun onLost(network: Network) {
                 if (network != validatedUnderlyingNetwork) return
                 validatedUnderlyingNetwork = null
+                validatedFingerprint = null
                 emitNetworkChanged()
             }
         }
@@ -926,8 +986,19 @@ class MainActivity : FlutterFragmentActivity() {
     private fun publishUnderlyingIfReady(cm: ConnectivityManager, network: Network) {
         val caps = cm.getNetworkCapabilities(network) ?: return
         if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) return
-        if (network == validatedUnderlyingNetwork) return
+        val iface = cm.getLinkProperties(network)?.interfaceName.orEmpty()
+        val fingerprint = buildString {
+            append(network)
+            append('|').append(caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI))
+            append('|').append(caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR))
+            append('|').append(caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED))
+            append('|').append(iface)
+        }
+        if (network == validatedUnderlyingNetwork && fingerprint == validatedFingerprint) {
+            return
+        }
         validatedUnderlyingNetwork = network
+        validatedFingerprint = fingerprint
         emitNetworkChanged()
     }
 
@@ -935,6 +1006,7 @@ class MainActivity : FlutterFragmentActivity() {
         val cb = networkCallback ?: return
         networkCallback = null
         validatedUnderlyingNetwork = null
+        validatedFingerprint = null
         val cm = getSystemService(ConnectivityManager::class.java) ?: return
         runCatching { cm.unregisterNetworkCallback(cb) }
     }

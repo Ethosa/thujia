@@ -14,7 +14,7 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * In-memory + shared-file diagnostics across main / :xray / :awg / :tt / :olcrtc / :mieru / :qwdtt / :csqtt / :openflux / :mihomo / :probe / :probeBox.
+ * In-memory + shared-file diagnostics across main / :xray / :awg / :tt / :olcrtc / :qwdtt / :csqtt / :openflux / :mihomo / :probe / :probeBox.
  * File lives under the app's shared filesDir so every process appends the same ring.
  *
  * Threading contract: [append] must never touch the disk. Callers include the
@@ -78,7 +78,6 @@ object DiagLog {
             name.endsWith(":awg") -> "awg"
             name.endsWith(":tt") -> "tt"
             name.endsWith(":olcrtc") -> "olcrtc"
-            name.endsWith(":mieru") -> "mieru"
             name.endsWith(":qwdtt") -> "qwdtt"
             name.endsWith(":csqtt") -> "csqtt"
             name.endsWith(":openflux") -> "openflux"
@@ -153,6 +152,23 @@ object DiagLog {
         i("diag", "log cleared")
     }
 
+    private val urlUserInfo = Regex("""(?i)([a-z][a-z0-9+.-]*://)[^/@\s]+@""")
+    private val secretPair = Regex(
+        """(?i)(password|pass|uuid|private_key|public_key|pbk|short_id|sid|secret|auth_str|auth|token|username|psk|pre_shared_key|preshared_key|private-key|public-key)("?\s*[:=]\s*"?)([^"',\s}]+)""",
+    )
+
+    /**
+     * Diagnostics are shareable and also mirrored to logcat, which is
+     * readable by other tooling. Redact credentials before both paths.
+     */
+    private fun redactSecrets(value: String): String {
+        var out = urlUserInfo.replace(value) { "${it.groupValues[1]}***@" }
+        out = secretPair.replace(out) {
+            "${it.groupValues[1]}${it.groupValues[2]}***"
+        }
+        return out
+    }
+
     fun d(tag: String, msg: String) = append("D", tag, msg)
 
     fun i(tag: String, msg: String) = append("I", tag, msg)
@@ -180,9 +196,10 @@ object DiagLog {
         // Cap huge payloads (full core JSON / domain lists) so the ring + UI stay responsive.
         val clipped =
             if (msg.length > 4000) msg.take(4000) + "…(+${msg.length - 4000} chars)" else msg
+        val safe = redactSecrets(clipped)
         val now = System.currentTimeMillis()
         val stamp = timeFmt.get()?.format(Date(now)) ?: "??:??:??.???"
-        val line = "$stamp $level/$tag[$processLabel]: $clipped"
+        val line = "$stamp $level/$tag[$processLabel]: $safe"
         val sampled = synchronized(ringLock) {
             if (now - rateWindowStart >= 1000L) {
                 if (rateSuppressed > 0) {
@@ -211,10 +228,10 @@ object DiagLog {
         }
         enqueue(line)
         when (level) {
-            "E" -> android.util.Log.e(tag, msg)
-            "W" -> android.util.Log.w(tag, msg)
-            "I" -> android.util.Log.i(tag, msg)
-            else -> android.util.Log.d(tag, msg)
+            "E" -> android.util.Log.e(tag, safe)
+            "W" -> android.util.Log.w(tag, safe)
+            "I" -> android.util.Log.i(tag, safe)
+            else -> android.util.Log.d(tag, safe)
         }
     }
 

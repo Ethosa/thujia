@@ -267,6 +267,17 @@ class _SessionHero extends StatelessWidget {
               ),
               if (note != null) ...[
                 const SizedBox(width: 6),
+                if (connected &&
+                    !state.exitIpChecking &&
+                    (state.exitIp?.isNotEmpty ?? false) &&
+                    (state.exitCountryCode?.isNotEmpty ?? false)) ...[
+                  CountryFlagIcon(
+                    iso: state.exitCountryCode,
+                    size: 12,
+                    radius: 3,
+                  ),
+                  const SizedBox(width: 4),
+                ],
                 Flexible(
                   child: Text(
                     '\u00b7 $note',

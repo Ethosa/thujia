@@ -100,6 +100,8 @@ class OlcrtcVpnService : VpnService() {
     @Volatile
     private var hevLogLevel = "warn"
     @Volatile
+    private var hevAuth: LocalProxyAuth? = null
+    @Volatile
     private var socksOnly = false
 
     override fun onCreate() {
@@ -199,7 +201,7 @@ class OlcrtcVpnService : VpnService() {
                 val builder = Builder()
                     .setSession(notif.title)
                     .setMtu(tunMeta.mtu)
-                    .setBlocking(false)
+                    .setBlocking(tunMeta.blockOnDrop)
                     .addAddress(TUN_IPV4, TUN_PREFIX)
                     .addRoute("0.0.0.0", 0)
                     .addDnsServer("1.1.1.1")
@@ -376,6 +378,14 @@ class OlcrtcVpnService : VpnService() {
         invokeString(rt, "setDNS", root.optString("dns", "1.1.1.1:53"))
         invokeString(rt, "setSocksListenHost", "127.0.0.1")
         invokeNumber(rt, "setSocksPort", root.optInt("socks_port", SOCKS_PORT).toLong())
+        val auth = LocalProxyAuth.fromConfig(config)
+        hevAuth = null
+        if (auth != null) {
+            // Fail closed: starting an unauthenticated local SOCKS would be
+            // worse than reporting a connect error.
+            invokeTwoStrings(rt, "setSocksCredentials", auth.username, auth.password)
+            hevAuth = auth
+        }
         invokeString(rt, "setDeviceID", deviceId())
         invokeString(rt, "setDeviceIDPath", File(filesDir, "olcrtc_device_id").absolutePath)
         // Engine logs never reached DiagLog without this (1.0.34 welcome timeout).
@@ -497,6 +507,14 @@ class OlcrtcVpnService : VpnService() {
         }.invoke(rt, value)
     }
 
+    private fun invokeTwoStrings(rt: Any, name: String, first: String, second: String) {
+        rt.javaClass.methods.first {
+            it.name == name &&
+                it.parameterCount == 2 &&
+                it.parameterTypes.all { type -> type == String::class.java }
+        }.invoke(rt, first, second)
+    }
+
     private fun invokeNumber(rt: Any, name: String, value: Long) {
         val method = rt.javaClass.methods.first { it.name == name && it.parameterCount == 1 }
         val boxed: Any = if (method.parameterTypes[0] == Integer.TYPE) value.toInt() else value
@@ -523,6 +541,7 @@ class OlcrtcVpnService : VpnService() {
             appendLine("  port: $SOCKS_PORT")
             appendLine("  address: 127.0.0.1")
             appendLine("  udp: 'udp'")
+            append(LocalProxyAuth.hevYamlLines(hevAuth))
             appendLine("misc:")
             appendLine("  task-stack-size: 86016")
             appendLine("  tcp-buffer-size: 65536")
@@ -546,7 +565,7 @@ class OlcrtcVpnService : VpnService() {
     }
 
     private data class BypassSpec(val mode: String, val packages: List<String>)
-    private data class TunMeta(val mtu: Int)
+    private data class TunMeta(val mtu: Int, val blockOnDrop: Boolean)
 
     private fun parseBypass(config: String): BypassSpec {
         return runCatching {
@@ -568,8 +587,11 @@ class OlcrtcVpnService : VpnService() {
         return runCatching {
             val meta = JSONObject(config).optJSONObject("_thujia_tun")
             val mtu = meta?.optInt("mtu", 1420) ?: 1420
-            TunMeta(mtu.coerceIn(576, 9000))
-        }.getOrDefault(TunMeta(1420))
+            TunMeta(
+                mtu.coerceIn(576, 9000),
+                meta?.optBoolean("block_on_drop", false) ?: false,
+            )
+        }.getOrDefault(TunMeta(1420, false))
     }
 
     private fun stopOlcrtc() {
@@ -616,7 +638,13 @@ class OlcrtcVpnService : VpnService() {
         return id
     }
 
-    private val upstream by lazy { UpstreamFollower(this, TAG) }
+    private val upstream by lazy {
+        UpstreamFollower(this, TAG) { network ->
+            runCatching {
+                setUnderlyingNetworks(network?.let { arrayOf(it) })
+            }
+        }
+    }
 
 
     private fun unbindUpstream() {
@@ -689,6 +717,7 @@ class OlcrtcVpnService : VpnService() {
 
     override fun onDestroy() {
         closeCore()
+        runCatching { executor.shutdownNow() }
         super.onDestroy()
     }
 

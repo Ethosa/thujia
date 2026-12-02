@@ -53,9 +53,11 @@ class PingSettingsPage extends StatelessWidget {
               ListTile(
                 leading: const SettingsLeadingIcon(Icons.dns_rounded),
                 title: Text(t.pingMethodTcp),
-                subtitle: Text(state.selectedProfile == null
-                    ? t.pingMethodTcpHint
-                    : '${t.pingMethodTcpHint} · ${state.tcpPings[state.selectedProfile!.id] ?? '—'} ms'),
+                subtitle: Text(
+                  state.selectedProfile == null
+                      ? t.pingMethodTcpHint
+                      : '${t.pingMethodTcpHint} · ${state.tcpPings[state.selectedProfile!.id] ?? '—'} ms',
+                ),
                 onTap: state.selectedProfile == null
                     ? null
                     : () => state.pingProfile(state.selectedProfile!),
@@ -135,7 +137,7 @@ class PingSettingsPage extends StatelessWidget {
               ),
               SettingsChoiceTile(
                 icon: Icons.auto_awesome_rounded,
-                title: t.isRu ? 'По приоритету' : 'By priority',
+                title: t.isRu ? 'По баллам' : 'By points',
                 selected: state.sortMode == ServerSortMode.priority,
                 onTap: () => state.setSortMode(ServerSortMode.priority),
               ),

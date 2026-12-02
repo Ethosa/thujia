@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vpn_mastery/features/vpn/awg_config.dart';
+import 'package:vpn_mastery/features/vpn/singbox_config.dart';
 import 'package:vpn_mastery/models/profile.dart';
 
 void main() {
@@ -124,5 +125,104 @@ PresharedKey = pskBase64=
     expect(json, contains('203.0.113.9'));
     expect(json, contains('pubKeyBase64='));
     expect(json, isNot(contains('"Jc"')));
+  });
+
+  test('AWG Amnezia fields reach the sing-box wireguard endpoint', () {
+    const conf = '''
+[Interface]
+PrivateKey = yAnz5TF+lXXJte14tji3zlNOg30HBTIB2nDGuQ==
+Address = 10.77.0.8/32
+DNS = 1.1.1.1, 1.0.0.1
+MTU = 1420
+Jc = 6
+Jmin = 10
+Jmax = 50
+S1 = 57
+S2 = 29
+S3 = 39
+S4 = 12
+H1 = 5230-66986
+H2 = 126734-169320
+H3 = 215457-295816
+H4 = 321623-381739
+I1 = <b 0x16030101510100014d03036fa6acc2472b0db32b52ade96f1a5eacc865c8c2eaf38a5d5d78173b25d741482028b8093e69494e2aa1c953d535a>
+[Peer]
+PublicKey = pubKeyBase64=
+Endpoint = violonchely2z.docusense.ru:22150
+AllowedIPs = 0.0.0.0/0, ::/0
+PresharedKey = pskBase64=
+PersistentKeepalive = 25
+''';
+    final json = AwgConfigBuilder.toSingboxTun(
+      jsonEncode({'awg_conf': conf}),
+    );
+    final config = jsonDecode(json) as Map<String, dynamic>;
+    final endpoint = (config['endpoints'] as List).first as Map;
+    final amnezia = endpoint['amnezia'] as Map;
+    expect(amnezia['jc'], 6);
+    expect(amnezia['jmin'], 10);
+    expect(amnezia['jmax'], 50);
+    expect(amnezia['s1'], 57);
+    expect(amnezia['s2'], 29);
+    expect(amnezia['s3'], 39);
+    expect(amnezia['s4'], 12);
+    expect(amnezia['h1'], '5230-66986');
+    expect(amnezia['h2'], '126734-169320');
+    expect(amnezia['h3'], '215457-295816');
+    expect(amnezia['h4'], '321623-381739');
+    expect('${amnezia['i1']}', contains('0x16'));
+    expect(amnezia['i1'], isNotEmpty);
+    expect(endpoint['peers'], isNotEmpty);
+  });
+
+  test('AWG live config has loopback mixed inbound and TCP DNS', () {
+    const conf = '''
+[Interface]
+PrivateKey = yAnz5TF+lXXJte14tji3zlNOg30HBTIB2nDGuQ==
+Address = 10.77.0.8/32
+Jc = 6
+Jmin = 10
+Jmax = 50
+S1 = 57
+S2 = 29
+S3 = 39
+S4 = 12
+H1 = 5230-66986
+I1 = <b 0x160301>
+[Peer]
+PublicKey = pubKeyBase64=
+Endpoint = violonchely2z.docusense.ru:22150
+AllowedIPs = 0.0.0.0/0
+PresharedKey = pskBase64=
+''';
+    final profile = Profile(
+      id: '1',
+      name: 'AWG test',
+      protocol: ProxyProtocol.awg,
+      server: 'violonchely2z.docusense.ru',
+      serverPort: 22150,
+      outbound: {'type': 'awg', 'awg_conf': conf},
+    );
+    final outbound = AwgConfigBuilder.wireGuardOutbound(profile);
+    final config = jsonDecode(
+      SingboxConfigBuilder.build(
+        profile,
+        outboundOverride: outbound,
+        androidHevSocks: true,
+      ),
+    ) as Map<String, dynamic>;
+    final inbounds = (config['inbounds'] as List).cast<Map>();
+    expect(
+      inbounds.any(
+        (ib) =>
+            ib['type'] == 'mixed' &&
+            ib['listen_port'] == SingboxConfigBuilder.mixedListenPort,
+      ),
+      isTrue,
+    );
+    final dns = config['dns'] as Map;
+    final server = (dns['servers'] as List).first as Map;
+    expect(server['type'], 'tcp');
+    expect(config['endpoints'], isNotEmpty);
   });
 }

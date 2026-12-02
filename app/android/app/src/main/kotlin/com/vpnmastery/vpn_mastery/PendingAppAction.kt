@@ -36,15 +36,19 @@ object PendingAppAction {
     }
 
     /** MainActivity is exported (launcher, share, links): any app can start
-     *  it with any action. Disconnect is honoured only through the
-     *  non-exported TrustedActionActivity alias (tile, our shortcuts), so a
-     *  foreign app cannot silently drop the tunnel. Imports always go
-     *  through a confirmation dialog in Dart. */
+     *  it with any action. Connect and disconnect are honoured only through
+     *  the non-exported TrustedActionActivity alias (tile, our shortcuts), so
+     *  a foreign app cannot silently raise or drop the tunnel. Imports always
+     *  go through a confirmation dialog in Dart. */
     fun capture(intent: Intent?): Boolean {
         if (intent == null) return false
         val trusted = intent.component?.className?.endsWith(".TrustedActionActivity") == true
         when (intent.action) {
             ACTION_CONNECT -> {
+                if (!trusted) {
+                    DiagLog.w("PendingAppAction", "ignored CONNECT from an external caller")
+                    return false
+                }
                 offer("connect")
                 return true
             }

@@ -1,1 +1,1 @@
-sing-box v1.14.4 (Thujia XHTTP)
+sing-box v1.14.7 (Thujia XHTTP + Mieru)

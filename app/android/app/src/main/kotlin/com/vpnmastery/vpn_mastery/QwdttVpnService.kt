@@ -34,20 +34,29 @@ class QwdttVpnService : BinaryHevVpnService() {
         }
         val socks = "127.0.0.1:$socksPort"
         val udp = json.optInt("udp_listen_port", 9000).coerceIn(1024, 65535)
-        DiagLog.i(tag, "exec peer=$peer workers=$workers hashes=${hashes.split(',').size} udp=$udp")
+        val auth = LocalProxyAuth.fromConfig(config)
+        DiagLog.i(tag, "exec peer=$peer workers=$workers hashes=${hashes.split(',').size} udp=$udp auth=${auth != null}")
+        val args = mutableListOf(
+            "-mode", "socks",
+            "-socks", socks,
+            "-listen", "127.0.0.1:$udp",
+            "-peer", peer,
+            "-vk", hashes,
+            "-password", password,
+            "-n", workers.toString(),
+            "-vk-auth", "anonymous",
+            "-captcha-mode", "auto",
+        )
+        if (auth != null) {
+            args += listOf(
+                "-socks-auth",
+                "-socks-user", auth.username,
+                "-socks-pass", auth.password,
+            )
+        }
         return execSidecar(
             workDir,
-            listOf(
-                "-mode", "socks",
-                "-socks", socks,
-                "-listen", "127.0.0.1:$udp",
-                "-peer", peer,
-                "-vk", hashes,
-                "-password", password,
-                "-n", workers.toString(),
-                "-vk-auth", "anonymous",
-                "-captcha-mode", "auto",
-            ),
+            args,
             mapOf("HOME" to workDir.absolutePath),
         )
     }

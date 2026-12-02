@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:vpn_mastery/features/subscriptions/local_subscription_page.dart';
 import 'package:vpn_mastery/features/subscriptions/qr_scan_page.dart';
 import 'package:vpn_mastery/features/subscriptions/share_subscription_sheet.dart';
+import 'package:vpn_mastery/features/subscriptions/subscription_refresh_sheet.dart';
 import 'package:vpn_mastery/l10n/app_strings.dart';
 import 'package:vpn_mastery/models/subscription.dart';
 import 'package:vpn_mastery/platform/host.dart';
@@ -13,6 +14,7 @@ import 'package:vpn_mastery/utils/traffic_format.dart';
 import 'package:vpn_mastery/widgets/app_page_route.dart';
 import 'package:vpn_mastery/widgets/confirm_delete.dart';
 import 'package:vpn_mastery/widgets/desktop_scroll.dart';
+import 'package:vpn_mastery/widgets/backup_warning.dart';
 import 'package:vpn_mastery/widgets/empty_state.dart';
 import 'package:vpn_mastery/widgets/sensitive_blur.dart';
 import 'package:vpn_mastery/widgets/settings_group.dart';
@@ -137,21 +139,45 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
     final saved = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(state.t.isRu ? 'Зеркала и доля поиска' : 'Mirrors and search share'),
+        title: Text(
+          state.t.isRu ? 'Зеркала и доля поиска' : 'Mirrors and search share',
+        ),
         content: SizedBox(
           width: 440,
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            TextField(controller: mirrors, minLines: 3, maxLines: 8,
-              decoration: InputDecoration(labelText: state.t.isRu
-                  ? 'Зеркала: по одному URL на строку' : 'Mirrors: one URL per line')),
-            TextField(controller: quota, keyboardType: TextInputType.number,
-              decoration: InputDecoration(labelText: state.t.isRu
-                  ? 'Доля Smart Connect (0–100)' : 'Smart Connect share (0–100)')),
-          ]),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: mirrors,
+                minLines: 3,
+                maxLines: 8,
+                decoration: InputDecoration(
+                  labelText: state.t.isRu
+                      ? 'Зеркала: по одному URL на строку'
+                      : 'Mirrors: one URL per line',
+                ),
+              ),
+              TextField(
+                controller: quota,
+                keyboardType: TextInputType.number,
+                decoration: InputDecoration(
+                  labelText: state.t.isRu
+                      ? 'Доля Smart Connect (0–100)'
+                      : 'Smart Connect share (0–100)',
+                ),
+              ),
+            ],
+          ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(state.t.cancel)),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(state.t.save)),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(state.t.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(state.t.save),
+          ),
         ],
       ),
     );
@@ -161,8 +187,14 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
         if (value == null || value < 0 || value > 100) {
           throw const FormatException('Share must be between 0 and 100');
         }
-        await state.setSubscriptionSources(sub.id,
-            mirrors.text.split(RegExp(r'[\r\n]+')).where((e) => e.trim().isNotEmpty).toList(), value);
+        await state.setSubscriptionSources(
+          sub.id,
+          mirrors.text
+              .split(RegExp(r'[\r\n]+'))
+              .where((e) => e.trim().isNotEmpty)
+              .toList(),
+          value,
+        );
       } catch (e) {
         if (mounted) showAppSnack(context, errorMessage(e, state.t));
       }
@@ -189,6 +221,8 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
                   onPressed: state.busy
                       ? null
                       : () async {
+                          if (!await confirmPlaintextBackup(context, t)) return;
+                          if (!context.mounted) return;
                           try {
                             await state.exportBackup();
                             if (context.mounted) {
@@ -223,10 +257,16 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
                 if (state.subscriptions.isNotEmpty)
                   IconButton(
                     tooltip: t.updateAll,
-                    onPressed: state.busy
+                    onPressed: state.subscriptionsRefreshing
                         ? null
                         : () => _updateAll(t),
-                    icon: const Icon(Icons.sync_rounded),
+                    icon: state.subscriptionsRefreshing
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.sync_rounded),
                   ),
               ],
             ),
@@ -252,6 +292,10 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
                     onPressed: state.busy
                         ? null
                         : () async {
+                            if (!await confirmPlaintextBackup(context, t)) {
+                              return;
+                            }
+                            if (!context.mounted) return;
                             try {
                               await state.exportBackup();
                               if (context.mounted) {
@@ -539,7 +583,14 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
                     onShare: () => _shareSub(state, s.id),
                     onRefresh: () async {
                       try {
-                        await state.refreshSubscription(s.id);
+                        final plan = await state.refreshSubscription(s.id);
+                        if (plan != null && context.mounted) {
+                          await showSubscriptionRefreshSheet(
+                            context,
+                            state,
+                            plan,
+                          );
+                        }
                       } catch (e) {
                         if (context.mounted) {
                           ScaffoldMessenger.of(context).showSnackBar(
@@ -668,7 +719,16 @@ class _SubscriptionTile extends StatelessWidget {
                 ),
               ],
             ),
-      trailing: PopupMenuButton<String>(
+      trailing: state.isRefreshingSubscription(subscription.id)
+          ? const Padding(
+              padding: EdgeInsets.all(12),
+              child: SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            )
+          : PopupMenuButton<String>(
         onSelected: (v) {
           switch (v) {
             case 'use':
@@ -692,8 +752,12 @@ class _SubscriptionTile extends StatelessWidget {
           if (s.isLocal) item('edit', Icons.edit_rounded, t.editLocal),
           item('share', Icons.qr_code_2_rounded, t.shareSubscription),
           if (!s.isLocal) item('refresh', Icons.refresh_rounded, t.update),
-          if (!s.isLocal) item('sources', Icons.alt_route_rounded,
-              t.isRu ? 'Зеркала и доля поиска' : 'Mirrors and search share'),
+          if (!s.isLocal)
+            item(
+              'sources',
+              Icons.alt_route_rounded,
+              t.isRu ? 'Зеркала и доля поиска' : 'Mirrors and search share',
+            ),
           item('rename', Icons.drive_file_rename_outline_rounded, t.rename),
           item('delete', Icons.delete_outline_rounded, t.delete),
         ],

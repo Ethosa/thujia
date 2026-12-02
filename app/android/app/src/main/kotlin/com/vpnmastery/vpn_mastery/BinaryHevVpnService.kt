@@ -21,7 +21,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Isolated-process VPN: native sidecar binary SOCKS → hevtunnel → TUN.
- * Used by Mieru (GPL-3.0), qWDTT (GPL-3.0) and CSQTT (PolyForm Noncommercial).
+ * Used by qWDTT (GPL-3.0) and CSQTT (PolyForm Noncommercial).
  */
 abstract class BinaryHevVpnService : VpnService() {
     abstract val coreId: String
@@ -157,7 +157,7 @@ abstract class BinaryHevVpnService : VpnService() {
                 val builder = Builder()
                     .setSession(notif.title)
                     .setMtu(mtu)
-                    .setBlocking(false)
+                    .setBlocking(tunMeta.blockOnDrop)
                     .addAddress(TUN_IPV4, TUN_PREFIX)
                     .addRoute("0.0.0.0", 0)
                     .addDnsServer("1.1.1.1")
@@ -201,8 +201,8 @@ abstract class BinaryHevVpnService : VpnService() {
         DiagLog.i(tag, "stop gen=$gen")
         emit("disconnected")
         stopFg()
-        // stopSelf() left :mieru alive; every later node switch woke it
-        // with ACTION_STOP (1.0.41 TECNO: same pid for the whole session).
+        // stopSelf() left the sidecar process alive; every later node switch
+        // woke it with ACTION_STOP (1.0.41 TECNO: same pid for the session).
         android.os.Process.killProcess(android.os.Process.myPid())
     }
 
@@ -235,7 +235,9 @@ abstract class BinaryHevVpnService : VpnService() {
             if (flag == "-password" ||
                 flag == "--password" ||
                 flag == "-vk" ||
-                flag == "--vk"
+                flag == "--vk" ||
+                flag == "-socks-pass" ||
+                flag == "--socks-pass"
             ) {
                 out.add(part)
                 hideNext = true
@@ -362,7 +364,7 @@ abstract class BinaryHevVpnService : VpnService() {
     }
 
     private data class BypassSpec(val mode: String, val packages: List<String>)
-    private data class TunMeta(val mtu: Int)
+    private data class TunMeta(val mtu: Int, val blockOnDrop: Boolean)
 
     private fun parseBypass(config: String): BypassSpec {
         return runCatching {
@@ -384,8 +386,11 @@ abstract class BinaryHevVpnService : VpnService() {
         return runCatching {
             val meta = JSONObject(config).optJSONObject("_thujia_tun")
             val mtu = meta?.optInt("mtu", 1420) ?: 1420
-            TunMeta(mtu.coerceIn(576, 9000))
-        }.getOrDefault(TunMeta(1420))
+            TunMeta(
+                mtu.coerceIn(576, 9000),
+                meta?.optBoolean("block_on_drop", false) ?: false,
+            )
+        }.getOrDefault(TunMeta(1420, false))
     }
 
     private fun tunMtu(requested: Int): Int {
@@ -416,7 +421,13 @@ abstract class BinaryHevVpnService : VpnService() {
         runCatching { Thread.sleep(150) }
     }
 
-    private val upstream by lazy { UpstreamFollower(this, tag) }
+    private val upstream by lazy {
+        UpstreamFollower(this, tag) { network ->
+            runCatching {
+                setUnderlyingNetworks(network?.let { arrayOf(it) })
+            }
+        }
+    }
 
 
     private fun unbindUpstream() {
@@ -489,6 +500,7 @@ abstract class BinaryHevVpnService : VpnService() {
 
     override fun onDestroy() {
         closeCore()
+        runCatching { executor.shutdownNow() }
         super.onDestroy()
     }
 

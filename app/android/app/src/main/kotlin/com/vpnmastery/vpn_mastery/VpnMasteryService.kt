@@ -112,6 +112,9 @@ open class VpnMasteryService : VpnService(), LibboxPlatformDefaults {
     private var hevRunning = false
     @Volatile
     private var verboseLibbox = false
+
+    /** setBlocking() for the libbox TUN; updated from _thujia_tun per start. */
+    @Volatile private var blockOnDrop = false
     @Volatile
     private var hevLogLevel = "warn"
     @Volatile private var hevAuth: LocalProxyAuth? = null
@@ -190,6 +193,7 @@ open class VpnMasteryService : VpnService(), LibboxPlatformDefaults {
             verboseLibbox = ThujiaMeta.verboseLibbox(config)
             hevLogLevel = ThujiaMeta.hevLogLevel(config)
             hevAuth = LocalProxyAuth.fromConfig(config)
+            blockOnDrop = parseTunMeta(config).blockOnDrop
             DiagLog.writeHeader(
                 this,
                 mapOf(
@@ -202,7 +206,16 @@ open class VpnMasteryService : VpnService(), LibboxPlatformDefaults {
                     "logVerbose" to verboseLibbox.toString(),
                 ),
             )
-            DiagLog.i(TAG, "config preview=${config.take(800).replace(Regex("\"(password|uuid|private_key|psk|pre_shared_key|auth_str|auth|token|username|short_id)\"\\s*:\\s*\"[^\"]*\""), "\"$1\":\"***\"")}")
+            val preview = config
+                .replace(
+                    Regex("\"profile_json\"\\s*:\\s*\"(?:[^\"\\\\]|\\\\.)*\""),
+                    "\"profile_json\":\"***\"",
+                )
+                .replace(
+                    Regex("\"(password|uuid|private_key|psk|pre_shared_key|auth_str|auth|token|username|short_id)\"\\s*:\\s*\"[^\"]*\""),
+                    "\"$1\":\"***\"",
+                )
+            DiagLog.i(TAG, "config preview=${preview.take(800)}")
             rememberProxyOutbound(config)
             try {
                 if (commandServer != null || tunFd != null) {
@@ -331,7 +344,7 @@ open class VpnMasteryService : VpnService(), LibboxPlatformDefaults {
     }
 
     private data class BypassSpec(val mode: String, val packages: List<String>)
-    private data class TunMeta(val mtu: Int)
+    private data class TunMeta(val mtu: Int, val blockOnDrop: Boolean)
 
     private fun parseBypass(config: String): BypassSpec {
         return runCatching {
@@ -353,8 +366,11 @@ open class VpnMasteryService : VpnService(), LibboxPlatformDefaults {
         return runCatching {
             val meta = JSONObject(config).optJSONObject("_thujia_tun")
             val mtu = meta?.optInt("mtu", 1420) ?: 1420
-            TunMeta(mtu.coerceIn(576, 9000))
-        }.getOrDefault(TunMeta(1420))
+            TunMeta(
+                mtu.coerceIn(576, 9000),
+                meta?.optBoolean("block_on_drop", false) ?: false,
+            )
+        }.getOrDefault(TunMeta(1420, false))
     }
 
     private fun rememberProxyOutbound(config: String) {
@@ -456,7 +472,7 @@ open class VpnMasteryService : VpnService(), LibboxPlatformDefaults {
         val builder = Builder()
             .setSession(notif.title)
             .setMtu(tunMtu(tunMeta.mtu))
-            .setBlocking(false)
+            .setBlocking(tunMeta.blockOnDrop)
             .addAddress(TUN_IPV4, TUN_PREFIX)
             .addRoute("0.0.0.0", 0)
             .addDnsServer("1.1.1.1")
@@ -588,6 +604,9 @@ open class VpnMasteryService : VpnService(), LibboxPlatformDefaults {
 
     override fun onDestroy() {
         closeCore()
+        // The service is gone; its single worker thread must not keep this
+        // instance (and its views/context) alive across reconnects.
+        runCatching { executor.shutdownNow() }
         super.onDestroy()
     }
 
@@ -658,7 +677,7 @@ open class VpnMasteryService : VpnService(), LibboxPlatformDefaults {
         val builder = Builder()
             .setSession(notif.title)
             .setMtu(mtu)
-            .setBlocking(false)
+            .setBlocking(blockOnDrop)
 
         options.inet4Address.forEachPrefix {
             builder.addAddress(it.address(), it.prefix())

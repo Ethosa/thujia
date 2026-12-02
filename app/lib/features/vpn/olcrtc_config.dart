@@ -4,6 +4,7 @@ import 'package:vpn_mastery/features/subscription/olcrtc_uri.dart';
 import 'package:vpn_mastery/models/profile.dart';
 import 'package:vpn_mastery/services/app_bypass.dart';
 import 'package:vpn_mastery/services/geo_route.dart';
+import 'package:vpn_mastery/services/local_proxy_auth.dart';
 import 'package:vpn_mastery/services/tun_tech_options.dart';
 
 /// JSON payload consumed by isolated `:olcrtc` (gomobile Runtime + hev).
@@ -21,8 +22,8 @@ class OlcrtcConfigBuilder {
     if (!OlcrtcUri.isConnectable(profile)) {
       throw StateError('olcRTC profile missing provider/transport/room/key');
     }
-    final policy = route ??
-        RoutePolicy(bypassMode: bypassMode, packages: bypassPackages);
+    final policy =
+        route ?? RoutePolicy(bypassMode: bypassMode, packages: bypassPackages);
     final ob = profile.outbound;
     return jsonEncode({
       'provider': '${ob['provider']}'.trim().toLowerCase(),
@@ -33,6 +34,11 @@ class OlcrtcConfigBuilder {
       'token': '${ob['token'] ?? ''}'.trim(),
       'dns': _dns('${ob['dns'] ?? ''}'),
       'socks_port': socksListenPort,
+      if (LocalProxyAuth.current != null)
+        '_thujia_socks_auth': {
+          'username': LocalProxyAuth.current!.username,
+          'password': LocalProxyAuth.current!.password,
+        },
       'vp8_fps': _int(ob['vp8_fps'], 30),
       'vp8_batch': _int(ob['vp8_batch'], 64),
       'sei_fps': _int(ob['sei_fps'], 30),
@@ -97,6 +103,12 @@ class OlcrtcConfigBuilder {
       ..writeln('socks:')
       ..writeln('  host: "127.0.0.1"')
       ..writeln('  port: $port');
+    final auth = LocalProxyAuth.current;
+    if (auth != null) {
+      buf
+        ..writeln('  user: ${q(auth.username)}')
+        ..writeln('  pass: ${q(auth.password)}');
+    }
     if (transport == 'vp8channel') {
       buf
         ..writeln('vp8:')
@@ -126,10 +138,15 @@ class OlcrtcConfigBuilder {
   }
 
   static String redact(String json) {
-    return json.replaceAllMapped(
-      RegExp(r'("key"\s*:\s*")[^"]*(")'),
-      (m) => '${m[1]}***${m[2]}',
-    );
+    return json
+        .replaceAllMapped(
+          RegExp(r'("key"\s*:\s*")[^"]*(")'),
+          (m) => '${m[1]}***${m[2]}',
+        )
+        .replaceAllMapped(
+          RegExp(r'("(?:password|token)"\s*:\s*")[^"]*(")'),
+          (m) => '${m[1]}***${m[2]}',
+        );
   }
 
   static String _dns(String raw) {

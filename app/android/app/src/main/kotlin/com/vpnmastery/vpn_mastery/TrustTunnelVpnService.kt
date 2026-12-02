@@ -275,8 +275,8 @@ class TrustTunnelVpnService : Service(), AppNotifier {
         val cm = getSystemService(ConnectivityManager::class.java) ?: return
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                unbindUpstream()
-                DiagLog.i(TAG, "upstream available, cleared process bind")
+                bindUpstream("network available")
+                DiagLog.i(TAG, "upstream available, rebound")
             }
 
             override fun onLost(network: Network) {

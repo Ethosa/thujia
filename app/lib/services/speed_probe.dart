@@ -8,8 +8,7 @@ import 'dart:math';
 /// failed ping → skip speed). Downloads a fixed CDN payload.
 class SpeedProbe {
   /// Full 1 MB URL kept for direct probes; through-ping uses [probeBytes].
-  static const testUrl =
-      'https://speed.cloudflare.com/__down?bytes=1048576';
+  static const testUrl = 'https://speed.cloudflare.com/__down?bytes=1048576';
   static const probeBytes = 1048576;
   static const probeUrl =
       'https://speed.cloudflare.com/__down?bytes=$probeBytes';
@@ -20,8 +19,7 @@ class SpeedProbe {
   Future<double?> measureDownload() async {
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 4)
-      ..idleTimeout = const Duration(seconds: 8)
-      ..badCertificateCallback = (_, _, _) => true;
+      ..idleTimeout = const Duration(seconds: 8);
     try {
       final req = await client
           .getUrl(Uri.parse(testUrl))

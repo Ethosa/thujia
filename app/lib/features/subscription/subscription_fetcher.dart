@@ -27,7 +27,8 @@ class SubscriptionFetchResult {
 }
 
 class SubscriptionFetcher {
-  SubscriptionFetcher({http.Client? client}) : _client = client; // ignore: prefer_initializing_formals
+  SubscriptionFetcher({http.Client? client})
+    : _client = client; // ignore: prefer_initializing_formals
 
   final http.Client? _client;
   static const _hwidKey = 'thujia_subscription_hwid';
@@ -38,21 +39,27 @@ class SubscriptionFetcher {
   /// (tunnel up), retries through the tunnel's local SOCKS5: this app is
   /// excluded from its own VPN, so a blocked subscription domain was
   /// unreachable even while connected.
-  Future<SubscriptionFetchResult> fetch(String url, {int? tunnelSocksPort}) async {
+  Future<SubscriptionFetchResult> fetch(
+    String url, {
+    int? tunnelSocksPort,
+  }) async {
     final uri = Uri.parse(url.trim());
     if (!(uri.isScheme('http') || uri.isScheme('https'))) {
       throw Exception('Subscription URL must be http(s)');
     }
     final headers = await _headers();
     try {
-      return await _get(_client ?? http.Client(), uri, headers, own: _client == null);
+      return await _get(
+        _client ?? http.Client(),
+        uri,
+        headers,
+        own: _client == null,
+      );
     } catch (direct) {
       if (tunnelSocksPort == null) rethrow;
       try {
-        return await withSocksHttpBridge(tunnelSocksPort, (proxyPort) {
-          final viaTunnel = IOClient(
-            HttpClient()..findProxy = (_) => 'PROXY 127.0.0.1:$proxyPort',
-          );
+        return await withSocksHttpBridge(tunnelSocksPort, (proxyPort, auth) {
+          final viaTunnel = IOClient(bridgeHttpClient(proxyPort, auth));
           return _get(viaTunnel, uri, headers, own: true);
         });
       } catch (_) {
@@ -69,7 +76,9 @@ class SubscriptionFetcher {
     required bool own,
   }) async {
     try {
-      final response = await client.get(uri, headers: headers).timeout(_timeout);
+      final response = await client
+          .get(uri, headers: headers)
+          .timeout(_timeout);
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw Exception('HTTP ${response.statusCode} fetching subscription');
       }

@@ -107,9 +107,6 @@ int probeSocksPort(VpnCoreId core) {
   };
 }
 
-/// Mieru RPC must also move when probing beside a live client.
-const int kMieruProbeRpcPort = 8970;
-
 /// HEAD/GET generate_204 through a live SOCKS5 inbound.
 ///
 /// Requires a real HTTP status (204 for generate_204) and RTT that cannot be

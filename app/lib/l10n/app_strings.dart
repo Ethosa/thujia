@@ -37,9 +37,35 @@ class AppStrings {
   String get add => isRu ? 'Добавить' : 'Add';
   String get update => isRu ? 'Обновить' : 'Refresh';
   String subsUpdateFailed(int n) => isRu
-      ? (n == 1 ? 'Не удалось обновить 1 подписку' : 'Не удалось обновить $n подписок')
-      : (n == 1 ? 'Could not update 1 subscription' : 'Could not update $n subscriptions');
+      ? (n == 1
+            ? 'Не удалось обновить 1 подписку'
+            : 'Не удалось обновить $n подписок')
+      : (n == 1
+            ? 'Could not update 1 subscription'
+            : 'Could not update $n subscriptions');
   String get updateAll => isRu ? 'Обновить все' : 'Refresh all';
+  String subscriptionRefreshTitle(String name) =>
+      isRu ? 'Обновление «$name»' : 'Updating “$name”';
+  String get subscriptionRefreshAdded => isRu ? 'Добавятся' : 'Added';
+  String get subscriptionRefreshRemoved => isRu ? 'Удалятся' : 'Removed';
+  String get subscriptionRefreshUnchanged =>
+      isRu ? 'Без изменений' : 'Unchanged';
+  String get subscriptionRefreshApply => isRu ? 'Применить' : 'Apply';
+  String get subscriptionRefreshCancel => isRu ? 'Отмена' : 'Cancel';
+  String get subscriptionRefreshNoChanges =>
+      isRu ? 'Изменений нет' : 'No changes';
+  String get subscriptionRefreshRemovedWarning => isRu
+      ? 'Серверы будут удалены. Проверь список перед применением.'
+      : 'Servers will be removed. Review the list before applying.';
+  String get subscriptionRefreshAutoConfirm =>
+      isRu ? 'Автоподтверждение обновления' : 'Auto-confirm updates';
+  String get subscriptionRefreshAutoConfirmHint => isRu
+      ? 'Применять изменения подписки без запроса'
+      : 'Apply subscription changes without asking';
+  String subscriptionRefreshProgress(String name) =>
+      isRu ? 'Обновление «$name»…' : 'Updating “$name”…';
+  String subscriptionRefreshMore(int n) =>
+      isRu ? 'и ещё $n' : 'and $n more';
   String get delete => isRu ? 'Удалить' : 'Delete';
   String get rename => isRu ? 'Переименовать' : 'Rename';
   String get settings => isRu ? 'Настройки' : 'Settings';
@@ -89,6 +115,69 @@ class AppStrings {
       : 'Android system setting so the tunnel survives reboot. Honor: Settings → More connections → VPN → Thujia → Always-on.';
   String get alwaysOnVpnOpen =>
       isRu ? 'Открыть системные VPN' : 'Open system VPN settings';
+  String get killSwitch =>
+      isRu ? 'Блокировать трафик без VPN' : 'Block traffic without VPN';
+  String get killSwitchHint => isRu
+      ? 'Если туннель оборвётся, Android не выпустит трафик в обход. Для полной блокировки включите ещё Always-on VPN и «Блокировать соединения без VPN».'
+      : 'If the tunnel drops, Android will not let traffic bypass it. For full lockdown also enable Always-on VPN and "Block connections without VPN".';
+  String get killSwitchLimited => isRu
+      ? 'Для AWG и TrustTunnel приложение не может включить блокировку само — нужен Always-on VPN + «Блокировать соединения без VPN».'
+      : 'For AWG and TrustTunnel the app cannot enforce blocking itself — enable Always-on VPN + "Block connections without VPN".';
+  String get killSwitchOn => isRu ? 'Kill switch включён' : 'Kill switch on';
+  String get killSwitchOff => isRu ? 'Kill switch выключен' : 'Kill switch off';
+  String get killSwitchSystem =>
+      isRu ? 'Системная блокировка' : 'System lockdown';
+  String get killSwitchSystemHint => isRu
+      ? 'Always-on VPN + «Блокировать соединения без VPN» в настройках Android. Это переживает перезагрузку и убийство приложения.'
+      : 'Always-on VPN + "Block connections without VPN" in Android settings. Survives reboot and app kills.';
+  String get checkConnection =>
+      isRu ? 'Проверить соединение' : 'Check connection';
+  String get leakTitle => isRu ? 'Проверка соединения' : 'Connection check';
+  String get leakChecking => isRu
+      ? 'Проверяем IP, DNS и IPv6 через туннель…'
+      : 'Checking IP, DNS and IPv6 through the tunnel…';
+  String get leakOk => isRu ? 'Соединение защищено' : 'Connection looks safe';
+  String get leakWarning =>
+      isRu ? 'Есть что проверить' : 'Some checks need attention';
+  String get leakRisk => isRu ? 'Возможна утечка' : 'Possible leak';
+  String get leakTimedOut => isRu
+      ? 'Проверка не ответила за 15 секунд. Попробуйте ещё раз.'
+      : 'The check did not answer within 15 seconds. Try again.';
+  String get leakNoTunnelData => isRu
+      ? 'Локальный SOCKS туннеля не ответил — выходной IP проверить не удалось.'
+      : 'The tunnel local SOCKS did not answer, so the exit IP could not be checked.';
+  String get leakUnavailable =>
+      isRu ? 'Не удалось проверить' : 'Could not verify';
+  String get leakVpnIp => isRu ? 'IP через VPN' : 'VPN IP';
+  String get leakRealIp => isRu ? 'Ваш реальный IP' : 'Your real IP';
+  String get leakCountry => isRu ? 'Страна выхода' : 'Exit country';
+  String get leakDns => isRu ? 'DNS-резолвер' : 'DNS resolver';
+  String get leakDnsDirect => isRu ? 'DNS без VPN' : 'DNS without VPN';
+  String get leakIpv6 => isRu ? 'IPv6' : 'IPv6';
+  String get leakIpv6None => isRu ? 'не обнаружен' : 'not detected';
+  String get leakRetry => isRu ? 'Проверить снова' : 'Check again';
+  String get leakNeedVpn =>
+      isRu ? 'Сначала подключите VPN' : 'Connect the VPN first';
+  String get leakUnavailableValue =>
+      isRu ? 'не удалось определить' : 'unavailable';
+  String get leakSameIp => isRu
+      ? 'IP не изменился — трафик может идти мимо VPN'
+      : 'The IP did not change — traffic may bypass the VPN';
+  String get leakCountryMismatch => isRu
+      ? 'Страна выхода не совпадает с меткой сервера'
+      : 'The exit country differs from the server label';
+  String get leakIpv6Reachable => isRu
+      ? 'IPv6 доступен, хотя IPv6 в туннеле выключен'
+      : 'IPv6 works even though it is disabled in the tunnel';
+  String get leakDnsSame => isRu
+      ? 'DNS совпадает с прямым — проверьте DNS-настройки'
+      : 'DNS matches the direct path — check DNS settings';
+  String get leakNote => isRu
+      ? 'Проверка идёт через текущий туннель. Для полной защиты включите Always-on VPN и «Блокировать соединения без VPN».'
+      : 'This check runs through the current tunnel. For full protection enable Always-on VPN and "Block connections without VPN".';
+  String get leakTunOnly => isRu
+      ? 'Этот движок работает только через TUN: реальный IP снаружи приложение прочитать не может.'
+      : 'This engine is TUN-only: the app cannot read your real ISP IP from outside the tunnel.';
   String get smartConnectAdvancedHint => isRu
       ? 'Для обычного использования достаточно тумблера выше'
       : 'The switch above is enough for everyday use';
@@ -202,6 +291,50 @@ class AppStrings {
   String get languageRu => 'Русский';
   String get languageEn => 'English';
   String get pingNow => isRu ? 'Пинг' : 'Ping';
+  String get groupLowest => isRu ? 'Лучший' : 'Lowest';
+  String get groupBalance => isRu ? 'Баланс' : 'Balance';
+  String get groupLowestHint => isRu
+      ? 'Самый низкий пинг среди проверенных серверов'
+      : 'Lowest latency among verified servers';
+  String get groupBalanceHint => isRu
+      ? 'Ротация проверенных серверов при переподключении'
+      : 'Rotate verified servers on reconnect';
+  String get groupNeedsPing => isRu
+      ? 'Сначала пропингуйте серверы — нужен свежий рабочий результат'
+      : 'Ping servers first — a fresh working result is required';
+  String get groupEmpty => isRu
+      ? 'В этой группе нет доступных серверов'
+      : 'No available servers in this group';
+  String get groupTypeSelect => isRu ? 'Выбор' : 'Select';
+  String get groupTypeAuto => isRu ? 'Авто' : 'Auto';
+  String get groupTypeFallback => 'Fallback';
+  String get groupTypeBalance => isRu ? 'Баланс' : 'Balance';
+  String groupMembers(int count) => isRu ? '$count серверов' : '$count servers';
+  String get groupSelectMember => isRu ? 'Выберите сервер' : 'Choose a server';
+  String get groupFromSubscription =>
+      isRu ? 'Группа из подписки' : 'Group from subscription';
+  String get pointsTitle => isRu ? 'Как считаются баллы' : 'How points work';
+  String get pointsSummary => isRu
+      ? 'Пинг, протокол, страна и история · максимум 21'
+      : 'Ping, protocol, country and history · max 21';
+  String get pointsFootnote => isRu
+      ? '1 балл ≈ 35 мс форы при автовыборе. Туннель всё равно проверяется перед подключением.'
+      : '1 point ≈ 35 ms of head start when picking. The tunnel is still verified before connecting.';
+  String get pointsPing => isRu ? 'Пинг' : 'Ping';
+  String get pointsProtocol => isRu ? 'Протокол' : 'Protocol';
+  String get pointsCountry => isRu ? 'Страна' : 'Country';
+  String get pointsHistory => isRu ? 'История' : 'History';
+  String get pointsModern => isRu ? 'Современный' : 'Modern';
+  String get pointsFavorite => isRu ? 'Любимый' : 'Favorite';
+  String get pointsSelected => isRu ? 'Выбранная' : 'Selected';
+  String get pointsFavoriteF => isRu ? 'Любимая' : 'Favorite';
+  String get pointsReliability => isRu ? 'Надёжность' : 'Reliability';
+  String get pointsHistoryHint => isRu
+      ? 'Старые результаты слабеют на 50% за 14 дней — сервер может восстановиться.'
+      : 'Old results fade by 50% every 14 days, so a server can recover.';
+  String get pointsHigher => isRu
+      ? 'Чем выше балл, тем вероятнее сервер выберет Smart Connect.'
+      : 'Higher points make Smart Connect more likely to pick the server.';
   String get timeout => '—';
   String get emptySubs => isRu ? 'Пока нет подписок' : 'No subscriptions yet';
   String get noNodes =>
@@ -474,15 +607,15 @@ class AppStrings {
   String get diagLogStateOff => isRu ? 'Журнал выключен' : 'Journal off';
   String diagLogStateOn(String level) =>
       isRu ? 'Уровень: $level' : 'Level: $level';
-  String diagCoresCount(int n) =>
-      isRu ? '$n движков' : '$n engines';
+  String diagCoresCount(int n) => isRu ? '$n движков' : '$n engines';
   String diagCoresMissing(int n) =>
       isRu ? '$n не найдено в сборке' : '$n missing from this build';
   String diagCoresDrifted(int n) =>
       isRu ? '$n версий не совпадает' : '$n versions differ';
   String get diagCores => isRu ? 'Ядра' : 'Engines';
   String get diagCoreMismatch => isRu ? 'НЕ СОВПАДАЕТ' : 'MISMATCH';
-  String get diagCoreNoVersion => isRu ? 'версия неизвестна' : 'version unknown';
+  String get diagCoreNoVersion =>
+      isRu ? 'версия неизвестна' : 'version unknown';
   String diagCoreDeclared(String v) =>
       isRu ? 'в сборке заявлено $v' : 'build declares $v';
   String diagCoreMissing(String lib) =>
@@ -537,10 +670,8 @@ class AppStrings {
   String get commandPalette => isRu ? 'Команды' : 'Commands';
   String get commandPaletteHint =>
       isRu ? 'Команда или раздел…' : 'Type a command or section…';
-  String get commandPaletteEmpty =>
-      isRu ? 'Ничего не найдено' : 'No matches';
-  String get commandPaletteOpen =>
-      isRu ? 'Палитра команд' : 'Command palette';
+  String get commandPaletteEmpty => isRu ? 'Ничего не найдено' : 'No matches';
+  String get commandPaletteOpen => isRu ? 'Палитра команд' : 'Command palette';
   String get cardOutlines => isRu ? 'Обводка карточек' : 'Card outlines';
   String get cardOutlinesHint =>
       isRu ? 'Рамка только вокруг карточек' : 'Borders around cards only';
@@ -1011,6 +1142,11 @@ class AppStrings {
   String get backup => isRu ? 'Резервная копия' : 'Backup';
   String get backupExport => isRu ? 'Сохранить копию' : 'Save backup';
   String get backupImport => isRu ? 'Восстановить' : 'Restore';
+  String get backupPlaintextTitle =>
+      isRu ? 'Файл без шифрования' : 'Unencrypted file';
+  String get backupPlaintextBody => isRu
+      ? 'Резервная копия содержит URL подписок, UUID и пароли узлов в открытом виде. Передавайте её только туда, где эти данные будут в безопасности.'
+      : 'The backup contains subscription URLs, UUIDs and node passwords in plain text. Share it only where that data will stay safe.';
   String get backupExported => isRu ? 'Копия сохранена' : 'Backup saved';
   String get backupImported => isRu ? 'Копия восстановлена' : 'Backup restored';
   String get backupInvalid =>

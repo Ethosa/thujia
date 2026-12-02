@@ -46,6 +46,10 @@ class XrayVpnService : VpnService() {
         private const val TUN_IPV4 = "172.19.0.1"
         private const val TUN_PREFIX = 30
 
+        /// Trace logging can write faster than the 64 KB / 400 ms tail drains
+        /// it. Without a ceiling the file fills internal storage on long runs.
+        private const val MAX_LOG_FILE_BYTES = 8L * 1024 * 1024
+
         @JvmStatic
         @Volatile
         var statusSink: EventChannel.EventSink? = null
@@ -219,7 +223,7 @@ class XrayVpnService : VpnService() {
                 val builder = Builder()
                     .setSession(notif.title)
                     .setMtu(tunMeta.mtu)
-                    .setBlocking(false)
+                    .setBlocking(tunMeta.blockOnDrop)
                     .addAddress(TUN_IPV4, TUN_PREFIX)
                     .addRoute("0.0.0.0", 0)
                     .addDnsServer("1.1.1.1")
@@ -245,6 +249,7 @@ class XrayVpnService : VpnService() {
                     "TUN fd=$fd ipv4=$TUN_IPV4 mtu=${tunMeta.mtu} bypass=${bypass.mode}/${bypass.packages.size} gen=$gen",
                 )
                 startHev(fd, tunMeta.mtu)
+                upstream.start()
                 DiagLog.i(
                     TAG,
                     "hev start ok → socks 127.0.0.1:$SOCKS_PORT " +
@@ -307,7 +312,7 @@ class XrayVpnService : VpnService() {
     }
 
     private data class BypassSpec(val mode: String, val packages: List<String>)
-    private data class TunMeta(val mtu: Int)
+    private data class TunMeta(val mtu: Int, val blockOnDrop: Boolean)
 
     private fun parseBypass(config: String): BypassSpec {
         return runCatching {
@@ -329,8 +334,11 @@ class XrayVpnService : VpnService() {
         return runCatching {
             val meta = JSONObject(config).optJSONObject("_thujia_tun")
             val mtu = meta?.optInt("mtu", 1420) ?: 1420
-            TunMeta(mtu.coerceIn(576, 9000))
-        }.getOrDefault(TunMeta(1420))
+            TunMeta(
+                mtu.coerceIn(576, 9000),
+                meta?.optBoolean("block_on_drop", false) ?: false,
+            )
+        }.getOrDefault(TunMeta(1420, false))
     }
 
     private fun accessLogFile(): File = File(filesDir, "xray_access.log")
@@ -408,6 +416,13 @@ class XrayVpnService : VpnService() {
 
     private fun drainLogFile(file: File, pos: Long, tag: String): Long {
         if (!file.exists()) return pos
+        if (file.length() > MAX_LOG_FILE_BYTES) {
+            // The tail is behind a trace-level writer. Drop the backlog rather
+            // than let the session fill the device; the shared diag ring keeps
+            // everything already forwarded.
+            runCatching { file.writeText("") }
+            return 0L
+        }
         var next = pos
         java.io.RandomAccessFile(file, "r").use { raf ->
             val len = raf.length()
@@ -456,8 +471,17 @@ class XrayVpnService : VpnService() {
         android.os.Process.killProcess(android.os.Process.myPid())
     }
 
+    private val upstream by lazy {
+        UpstreamFollower(this, TAG) { network ->
+            runCatching {
+                setUnderlyingNetworks(network?.let { arrayOf(it) })
+            }
+        }
+    }
+
     private fun closeCore() {
         stopAccessLogTail()
+        upstream.stop()
         stopHev()
         if (coreRunning || xrayLoaded != null) {
             LibXraySupport.stopLoop(xrayLoaded)
@@ -532,6 +556,7 @@ class XrayVpnService : VpnService() {
 
     override fun onDestroy() {
         closeCore()
+        runCatching { executor.shutdownNow() }
         super.onDestroy()
     }
 

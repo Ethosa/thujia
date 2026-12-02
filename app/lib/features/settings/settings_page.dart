@@ -45,7 +45,7 @@ class SettingsPage extends StatelessWidget {
         ServerSortMode.subscription => t.sortAsSubscription,
         ServerSortMode.country => t.sortByCountry,
         ServerSortMode.ping => t.sortByPing,
-        ServerSortMode.priority => t.isRu ? 'По приоритету' : 'By priority',
+        ServerSortMode.priority => t.isRu ? 'По баллам' : 'By points',
       };
       final bits = <String>[
         if (state.autoPing) t.autoPingEvery(state.autoPingInterval.seconds),
@@ -291,6 +291,7 @@ class SettingsPage extends StatelessWidget {
     );
   }
 }
+
 String _journalLabel(AppState state, AppStrings t) {
   if (!state.diagLogEnabled) return t.diagLogStateOff;
   final level = switch (state.diagLogLevel) {

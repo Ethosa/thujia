@@ -1,14 +1,15 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'dart:async';
 import 'package:vpn_mastery/l10n/app_strings.dart';
 import 'package:vpn_mastery/platform/host.dart';
+import 'package:vpn_mastery/platform/sensitive_clipboard.dart';
 import 'package:vpn_mastery/platform/windows_host.dart';
 import 'package:vpn_mastery/services/app_state.dart';
 import 'package:vpn_mastery/services/core_info.dart';
 import 'package:vpn_mastery/widgets/desktop_narrow.dart';
 import 'package:vpn_mastery/widgets/desktop_scroll.dart';
 import 'package:vpn_mastery/widgets/log_view.dart';
+import 'package:vpn_mastery/widgets/secure_screen.dart';
 import 'package:vpn_mastery/widgets/settings_group.dart';
 import 'package:vpn_mastery/features/settings/core_inventory_page.dart';
 import 'package:vpn_mastery/features/settings/tech_vpn_settings_page.dart';
@@ -55,9 +56,10 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
 
   Future<void> _loadCores() async {
     final bridge = AppStateScope.read(context).bridge;
-    final cores = await bridge
-        .coresInfo()
-        .timeout(_bridgeTimeout, onTimeout: () => const <CoreInfo>[]);
+    final cores = await bridge.coresInfo().timeout(
+      _bridgeTimeout,
+      onTimeout: () => const <CoreInfo>[],
+    );
     if (!mounted || cores.isEmpty) return;
     setState(() => _cores = cores);
   }
@@ -90,9 +92,10 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
       await state
           .dumpDiagSnapshot(reason: 'diagnostics_refresh')
           .timeout(_bridgeTimeout, onTimeout: () {});
-      final text = await state.bridge
-          .getDiagLogs()
-          .timeout(_bridgeTimeout, onTimeout: () => _log);
+      final text = await state.bridge.getDiagLogs().timeout(
+        _bridgeTimeout,
+        onTimeout: () => _log,
+      );
       if (!mounted) return;
       setState(() {
         _applyLog(text);
@@ -120,10 +123,11 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
     await state
         .dumpDiagSnapshot(reason: 'diagnostics_copy')
         .timeout(_bridgeTimeout, onTimeout: () {});
-    final text = await state.bridge
-        .getDiagLogs()
-        .timeout(_bridgeTimeout, onTimeout: () => _log);
-    await Clipboard.setData(ClipboardData(text: text));
+    final text = await state.bridge.getDiagLogs().timeout(
+      _bridgeTimeout,
+      onTimeout: () => _log,
+    );
+    await SensitiveClipboard.setText(text);
     if (!mounted) return;
     setState(() => _applyLog(text));
     showAppSnack(context, t.diagCopied);
@@ -170,214 +174,231 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
     final t = state.t;
     final theme = Theme.of(context);
 
-    return Scaffold(
-      appBar: chromeAppBar(
-        context,
-        title: t.settingsDiagnostics,
-        actions: [
-          IconButton(
-            tooltip: t.diagRefresh,
-            onPressed: _loading ? null : _reload,
-            icon: const Icon(Icons.refresh_rounded),
-          ),
-        ],
-      ),
-      body: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (state.smartReserveEntries.isNotEmpty)
-            ExpansionTile(
-              title: Text(t.isRu ? 'Резерв Smart Connect' : 'Smart Connect reserve'),
-              subtitle: Text('${state.smartReserve.length} / ${state.smartReserveEntries.length}'),
-              children: [
-                for (final node in state.smartReserveEntries)
-                  ListTile(
-                    title: Text(state.profiles.where((p) => p.id == node.profileId)
-                        .firstOrNull?.name ?? node.profileId),
-                    subtitle: Text('${node.latencyMs ?? '—'} ms · ${node.verifiedAt.toLocal()}${node.failure == null ? '' : ' · ${node.failure}'}'),
-                    trailing: IconButton(
-                      tooltip: t.delete,
-                      icon: const Icon(Icons.close_rounded),
-                      onPressed: () => state.removeSmartReserve(node.profileId),
-                    ),
-                  ),
-                TextButton.icon(
-                  onPressed: () async {
-                    await state.recheckSmartReserve();
-                    if (context.mounted) await _reload();
-                  },
-                  icon: const Icon(Icons.refresh_rounded),
-                  label: Text(t.isRu ? 'Проверить резерв' : 'Recheck reserve'),
-                ),
-              ],
+    return SecureScreen(
+      child: Scaffold(
+        appBar: chromeAppBar(
+          context,
+          title: t.settingsDiagnostics,
+          actions: [
+            IconButton(
+              tooltip: t.diagRefresh,
+              onPressed: _loading ? null : _reload,
+              icon: const Icon(Icons.refresh_rounded),
             ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
-            child: SettingsGroup(
-              title: t.logging,
-              icon: Icons.tune_rounded,
-              children: [
-              SwitchListTile(
-                dense: true,
-                title: Text(t.diagJournal),
-                subtitle: Text(t.diagJournalHint),
-                value: state.diagLogEnabled,
-                onChanged: (v) => state.setDiagLogEnabled(v),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: SegmentedButton<DiagLogLevel>(
-                    showSelectedIcon: false,
-                    style: const ButtonStyle(
-                      visualDensity: VisualDensity.compact,
+          ],
+        ),
+        body: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (state.smartReserveEntries.isNotEmpty)
+              ExpansionTile(
+                title: Text(
+                  t.isRu ? 'Резерв Smart Connect' : 'Smart Connect reserve',
+                ),
+                subtitle: Text(
+                  '${state.smartReserve.length} / ${state.smartReserveEntries.length}',
+                ),
+                children: [
+                  for (final node in state.smartReserveEntries)
+                    ListTile(
+                      title: Text(
+                        state.profiles
+                                .where((p) => p.id == node.profileId)
+                                .firstOrNull
+                                ?.name ??
+                            node.profileId,
+                      ),
+                      subtitle: Text(
+                        '${node.latencyMs ?? '—'} ms · ${node.verifiedAt.toLocal()}${node.failure == null ? '' : ' · ${node.failure}'}',
+                      ),
+                      trailing: IconButton(
+                        tooltip: t.delete,
+                        icon: const Icon(Icons.close_rounded),
+                        onPressed: () =>
+                            state.removeSmartReserve(node.profileId),
+                      ),
                     ),
-                    segments: [
-                      ButtonSegment(
-                        value: DiagLogLevel.errors,
-                        label: Text(t.diagLevelErrors),
-                      ),
-                      ButtonSegment(
-                        value: DiagLogLevel.normal,
-                        label: Text(t.diagLevelNormal),
-                      ),
-                      ButtonSegment(
-                        value: DiagLogLevel.verbose,
-                        label: Text(t.diagLevelVerbose),
-                      ),
-                    ],
-                    selected: {state.diagLogLevel},
-                    onSelectionChanged: state.diagLogEnabled
-                        ? (sel) => state.setDiagLogLevel(sel.first)
-                        : null,
-                  ),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
-                child: Text(
-                  t.diagLevelHint,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-              ListTile(
-                dense: true,
-                title: Text(t.diagCoreLogs),
-                trailing: const Icon(Icons.chevron_right_rounded),
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => const TechVpnSettingsPage(),
-                  ),
-                ),
-              ),
-              if (_cores.isNotEmpty)
-                ListTile(
-                  dense: true,
-                  title: Text(t.diagCores),
-                  subtitle: Text(_coresSummary(t)),
-                  trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => CoreInventoryPage(cores: _cores),
+                  TextButton.icon(
+                    onPressed: () async {
+                      await state.recheckSmartReserve();
+                      if (context.mounted) await _reload();
+                    },
+                    icon: const Icon(Icons.refresh_rounded),
+                    label: Text(
+                      t.isRu ? 'Проверить резерв' : 'Recheck reserve',
                     ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                FilledButton.icon(
-                  onPressed: _loading ? null : () => _share(t),
-                  icon: const Icon(Icons.share_rounded, size: 18),
-                  label: Text(t.diagShare),
-                ),
-                if (isWindowsHost) ...[
-                  const SizedBox(height: 8),
-                  FilledButton.tonalIcon(
-                    onPressed: _loading ? null : () => _openFolder(t),
-                    icon: const Icon(Icons.folder_open_rounded, size: 18),
-                    label: Text(t.diagOpenFolder),
                   ),
                 ],
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: FilledButton.tonalIcon(
-                        onPressed: _loading ? null : () => _copy(t),
-                        icon: const Icon(Icons.copy_rounded, size: 18),
-                        label: Text(t.diagCopy),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: FilledButton.tonalIcon(
-                        onPressed: _loading ? null : _clear,
-                        icon: const Icon(
-                          Icons.delete_outline_rounded,
-                          size: 18,
+              ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+              child: SettingsGroup(
+                title: t.logging,
+                icon: Icons.tune_rounded,
+                children: [
+                  SwitchListTile(
+                    dense: true,
+                    title: Text(t.diagJournal),
+                    subtitle: Text(t.diagJournalHint),
+                    value: state.diagLogEnabled,
+                    onChanged: (v) => state.setDiagLogEnabled(v),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: SegmentedButton<DiagLogLevel>(
+                        showSelectedIcon: false,
+                        style: const ButtonStyle(
+                          visualDensity: VisualDensity.compact,
                         ),
-                        label: Text(t.diagClear),
+                        segments: [
+                          ButtonSegment(
+                            value: DiagLogLevel.errors,
+                            label: Text(t.diagLevelErrors),
+                          ),
+                          ButtonSegment(
+                            value: DiagLogLevel.normal,
+                            label: Text(t.diagLevelNormal),
+                          ),
+                          ButtonSegment(
+                            value: DiagLogLevel.verbose,
+                            label: Text(t.diagLevelVerbose),
+                          ),
+                        ],
+                        selected: {state.diagLogLevel},
+                        onSelectionChanged: state.diagLogEnabled
+                            ? (sel) => state.setDiagLogLevel(sel.first)
+                            : null,
                       ),
                     ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-            child: Text(
-              t.diagHint,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+                    child: Text(
+                      t.diagLevelHint,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  ListTile(
+                    dense: true,
+                    title: Text(t.diagCoreLogs),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const TechVpnSettingsPage(),
+                      ),
+                    ),
+                  ),
+                  if (_cores.isNotEmpty)
+                    ListTile(
+                      dense: true,
+                      title: Text(t.diagCores),
+                      subtitle: Text(_coresSummary(t)),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => CoreInventoryPage(cores: _cores),
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ),
-          ),
-          const Divider(height: 1),
-          Expanded(
-            child: _loading
-                ? const Center(child: CircularProgressIndicator())
-                : _log.trim().isEmpty
-                ? Center(child: Text(t.diagEmpty))
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  FilledButton.icon(
+                    onPressed: _loading ? null : () => _share(t),
+                    icon: const Icon(Icons.share_rounded, size: 18),
+                    label: Text(t.diagShare),
+                  ),
+                  if (isWindowsHost) ...[
+                    const SizedBox(height: 8),
+                    FilledButton.tonalIcon(
+                      onPressed: _loading ? null : () => _openFolder(t),
+                      icon: const Icon(Icons.folder_open_rounded, size: 18),
+                      label: Text(t.diagOpenFolder),
+                    ),
+                  ],
+                  const SizedBox(height: 8),
+                  Row(
                     children: [
-                      if (_hiddenLines > 0)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-                          child: Text(
-                            t.diagTruncated(
-                              _lines.length,
-                              _lines.length + _hiddenLines,
-                            ),
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ),
                       Expanded(
-                        child: SelectionArea(
-                          child: AppListViewBuilder(
-                            padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
-                            itemCount: _lines.length,
-                            addAutomaticKeepAlives: false,
-                            itemBuilder: (_, i) =>
-                                LogLineView(line: parseLogLine(_lines[i])),
+                        child: FilledButton.tonalIcon(
+                          onPressed: _loading ? null : () => _copy(t),
+                          icon: const Icon(Icons.copy_rounded, size: 18),
+                          label: Text(t.diagCopy),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: FilledButton.tonalIcon(
+                          onPressed: _loading ? null : _clear,
+                          icon: const Icon(
+                            Icons.delete_outline_rounded,
+                            size: 18,
                           ),
+                          label: Text(t.diagClear),
                         ),
                       ),
                     ],
                   ),
-          ),
-        ],
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+              child: Text(
+                t.diagHint,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+            const Divider(height: 1),
+            Expanded(
+              child: _loading
+                  ? const Center(child: CircularProgressIndicator())
+                  : _log.trim().isEmpty
+                  ? Center(child: Text(t.diagEmpty))
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (_hiddenLines > 0)
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                            child: Text(
+                              t.diagTruncated(
+                                _lines.length,
+                                _lines.length + _hiddenLines,
+                              ),
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                        Expanded(
+                          child: SelectionArea(
+                            child: AppListViewBuilder(
+                              padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
+                              itemCount: _lines.length,
+                              addAutomaticKeepAlives: false,
+                              itemBuilder: (_, i) =>
+                                  LogLineView(line: parseLogLine(_lines[i])),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+            ),
+          ],
+        ),
       ),
     );
-  }}
+  }
+}

@@ -62,8 +62,29 @@ void main() {
     expect((endpoints[0] as Map)['tag'], 'proxy-0');
     expect((endpoints[1] as Map)['tag'], 'proxy-1');
     expect((inbounds[0] as Map)['listen_port'], 18850);
-    expect((endpoints[0] as Map)['address'], ['10.66.0.2/32']);
-    expect((endpoints[1] as Map)['address'], ['10.66.0.3/32']);
+    // The server-assigned tunnel address must survive: WireGuard servers drop
+    // packets whose source is outside the peer's AllowedIPs.
+    expect((endpoints[0] as Map)['address'], ['10.0.0.2/32']);
+    expect((endpoints[1] as Map)['address'], ['10.0.0.2/32']);
+  });
+
+  test('singbox wireguard single probe routes HTTP inbound to endpoint', () {
+    final json = jsonDecode(
+          SingboxConfigBuilder.buildWireGuardProbe({
+            'server': 'wg.example',
+            'server_port': 51820,
+            'private_key': 'priv',
+            'peer_public_key': 'pub',
+            'local_address': '10.0.0.2/32',
+          }, listenPort: 18800),
+        )
+        as Map<String, dynamic>;
+    final route = json['route'] as Map;
+    expect(route['final'], 'proxy');
+    expect(route['default_domain_resolver'], 'local');
+    final inbounds = json['inbounds'] as List;
+    expect((inbounds.single as Map)['type'], 'mixed');
+    expect((json['endpoints'] as List).single, containsPair('tag', 'proxy'));
   });
 
   test('xray buildProbeBatch wires each inbound to its own outbound', () {
@@ -125,7 +146,7 @@ void main() {
     expect((users.first as Map)['packetEncoding'], 'xudp');
   });
 
-  test('singbox buildProbeBatch resolves through 8.8.8.8', () {
+  test('singbox buildProbeBatch resolves over TCP for AWG-safe DNS', () {
     final a = _vless();
     final b = Profile(
       id: '2',
@@ -153,7 +174,7 @@ void main() {
     );
     expect(
       servers.any(
-        (e) => e is Map && e['type'] == 'udp' && e['server'] == '8.8.8.8',
+        (e) => e is Map && e['type'] == 'tcp' && e['server'] == '1.1.1.1',
       ),
       isTrue,
     );

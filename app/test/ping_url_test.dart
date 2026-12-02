@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vpn_mastery/features/vpn/core_router.dart';
 import 'package:vpn_mastery/models/profile.dart';
 import 'package:vpn_mastery/services/ping_service.dart';
 import 'package:vpn_mastery/services/through_http_probe.dart';
@@ -192,7 +193,14 @@ void main() {
     expect(PingService.canProbeThrough(p(ProxyProtocol.naive)), isTrue);
     expect(PingService.canProbeThrough(p(ProxyProtocol.mieru)), isTrue);
     expect(PingService.canProbeThrough(p(ProxyProtocol.trusttunnel)), isTrue);
-    expect(PingService.isSocksSidecarProbe(p(ProxyProtocol.mieru)), isTrue);
+    expect(PingService.isSocksSidecarProbe(p(ProxyProtocol.mieru)), isFalse);
+    expect(
+      PingService.isSocksSidecarProbe(
+        p(ProxyProtocol.mieru),
+        core: VpnCoreId.mieru,
+      ),
+      isTrue,
+    );
     expect(PingService.isSocksSidecarProbe(p(ProxyProtocol.naive)), isFalse);
     expect(PingService.canProbeThrough(p(ProxyProtocol.olcrtc)), isTrue);
     expect(PingService.canProbeThrough(p(ProxyProtocol.wireguard)), isFalse);

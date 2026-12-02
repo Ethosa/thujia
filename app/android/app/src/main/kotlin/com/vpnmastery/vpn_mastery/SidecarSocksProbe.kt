@@ -11,9 +11,19 @@ import java.net.Socket
 import java.net.URL
 import javax.net.ssl.SSLSocket
 
-/** Ephemeral SOCKS5 latency probe for sidecar cores (mieru / qwdtt / csqtt / openflux / olcrtc). */
+/** Ephemeral SOCKS5 latency probe for sidecar cores (qwdtt / csqtt / openflux / olcrtc). */
 object SidecarSocksProbe {
     private const val TAG = "SidecarProbe"
+    private const val VERIFY_URL = "https://www.gstatic.com/generate_204"
+    private const val VERIFY_FALLBACK_URL = "https://cp.cloudflare.com/generate_204"
+
+    private fun verifySocks(url: String, socksPort: Int, auth: LocalProxyAuth?): Boolean {
+        if (url.contains("generate_204") || url.contains("generate204")) return true
+        for (verifyUrl in listOf(VERIFY_URL, VERIFY_FALLBACK_URL)) {
+            if (socks5HttpMs(verifyUrl, socksPort, auth) != null) return true
+        }
+        return false
+    }
 
     fun liveProbe(
         url: String,
@@ -22,9 +32,10 @@ object SidecarSocksProbe {
         auth: LocalProxyAuth? = null,
     ): Pair<Int?, Double?> {
         LocalProxyAuth.useForJavaSocks(auth)
-        val ms = runCatching {
+        var ms = runCatching {
             socks5HttpMs(url, socksPort, auth) ?: socksHttpHeadMs(url, socksPort)
         }.getOrNull()
+        if (ms != null && !verifySocks(url, socksPort, auth)) ms = null
         val mbps = if (measureSpeed && ms != null) socksDownloadMbps(socksPort) else null
         return ms to mbps
     }
@@ -42,7 +53,12 @@ object SidecarSocksProbe {
             handle = spawn(context, coreId, configText, socksPort) ?: return null to null
             drain(handle.process, coreId)
             waitForPort(handle.process, socksPort, timeoutMs = waitMs(coreId), coreId = coreId)
-            val ms = socks5HttpMs(url, socksPort) ?: socksHttpHeadMs(url, socksPort)
+            // qWDTT can password-protect its loopback SOCKS; other sidecars
+            // (still open) have no auth field and yield null.
+            val auth = LocalProxyAuth.fromConfig(configText)
+            LocalProxyAuth.useForJavaSocks(auth)
+            var ms = socks5HttpMs(url, socksPort, auth) ?: socksHttpHeadMs(url, socksPort)
+            if (ms != null && !verifySocks(url, socksPort, auth)) ms = null
             val mbps = if (measureSpeed && ms != null) socksDownloadMbps(socksPort) else null
             ms to mbps
         } catch (t: Throwable) {
@@ -72,7 +88,6 @@ object SidecarSocksProbe {
         socksPort: Int,
     ): SpawnHandle? {
         return when (coreId) {
-            "mieru" -> spawnMieru(context, configText, socksPort)
             "qwdtt" -> spawnQwdtt(context, configText, socksPort)
             "csqtt" -> spawnCsqtt(context, configText, socksPort)
             "openflux" -> spawnOpenflux(context, configText, socksPort)
@@ -80,34 +95,6 @@ object SidecarSocksProbe {
             "olcrtc" -> spawnOlcrtc(context, configText, socksPort)
             else -> null
         }
-    }
-
-    private fun spawnMieru(context: Context, configText: String, socksPort: Int): SpawnHandle? {
-        val lib = File(context.applicationInfo.nativeLibraryDir, "libmieru.so")
-        if (!lib.exists()) {
-            DiagLog.w(TAG, "libmieru.so missing")
-            return null
-        }
-        val json = ThujiaMeta.stripClientKeys(JSONObject(configText))
-        val workDir = File(context.cacheDir, "mieru_probe_$socksPort").apply {
-            deleteRecursively()
-            mkdirs()
-        }
-        val cfg = File(workDir, "mieru_client.json")
-        // Same JSON as :mieru VPN — yamlSafeJson is for Mihomo. Unique HOME so
-        // probe does not share pid/lock with the live client in filesDir.
-        cfg.writeText(json.toString())
-        val proc = execNative(
-            context,
-            lib,
-            listOf("run"),
-            mapOf(
-                "MIERU_CONFIG_JSON_FILE" to cfg.absolutePath,
-                "HOME" to workDir.absolutePath,
-            ),
-            workDir,
-        )
-        return SpawnHandle(proc, listOf(workDir))
     }
 
     private fun spawnQwdtt(context: Context, configText: String, socksPort: Int): SpawnHandle? {
@@ -121,20 +108,29 @@ object SidecarSocksProbe {
         if (peer.isEmpty() || hashes.isEmpty() || password.isEmpty()) return null
         val socks = "127.0.0.1:$socksPort"
         val udp = json.optInt("udp_listen_port", 9100).coerceIn(1024, 65535)
+        val auth = LocalProxyAuth.fromConfig(configText)
+        val args = mutableListOf(
+            "-mode", "socks",
+            "-socks", socks,
+            "-listen", "127.0.0.1:$udp",
+            "-peer", peer,
+            "-vk", hashes,
+            "-password", password,
+            "-n", workers.toString(),
+            "-vk-auth", "anonymous",
+            "-captcha-mode", "auto",
+        )
+        if (auth != null) {
+            args += listOf(
+                "-socks-auth",
+                "-socks-user", auth.username,
+                "-socks-pass", auth.password,
+            )
+        }
         val proc = execNative(
             context,
             lib,
-            listOf(
-                "-mode", "socks",
-                "-socks", socks,
-                "-listen", "127.0.0.1:$udp",
-                "-peer", peer,
-                "-vk", hashes,
-                "-password", password,
-                "-n", workers.toString(),
-                "-vk-auth", "anonymous",
-                "-captcha-mode", "auto",
-            ),
+            args,
             mapOf("HOME" to context.filesDir.absolutePath),
         )
         return SpawnHandle(proc)
@@ -245,7 +241,7 @@ object SidecarSocksProbe {
 
     private fun waitMs(coreId: String): Long = when (coreId) {
         "qwdtt", "csqtt", "openflux" -> 12_000L
-        "mieru", "olcrtc" -> 8_000L
+        "olcrtc" -> 8_000L
         else -> 6_000L
     }
 

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:vpn_mastery/l10n/app_strings.dart';
 import 'package:vpn_mastery/features/vpn/core_router.dart';
 import 'package:vpn_mastery/platform/android_intents.dart';
 import 'package:vpn_mastery/platform/host.dart';
@@ -8,7 +9,9 @@ import 'package:vpn_mastery/services/connect_policy.dart';
 import 'package:vpn_mastery/features/settings/smart_country_dialog.dart';
 import 'package:vpn_mastery/models/profile.dart';
 import 'package:vpn_mastery/utils/country_code.dart';
+import 'package:vpn_mastery/widgets/backup_warning.dart';
 import 'package:vpn_mastery/widgets/desktop_narrow.dart';
+import 'package:vpn_mastery/widgets/leak_test_sheet.dart';
 import 'package:vpn_mastery/widgets/settings_group.dart';
 
 class ConnectionSettingsPage extends StatelessWidget {
@@ -123,23 +126,24 @@ class ConnectionSettingsPage extends StatelessWidget {
                 ),
               ),
               ListTile(
-                title: Text(t.isRu ? 'Как считаются баллы' : 'How points work'),
+                leading: const SettingsLeadingIcon(Icons.calculate_rounded),
+                title: Text(t.pointsTitle),
                 subtitle: Text(
-                  t.isRu
-                      ? 'Современный протокол +2 · пинг до 100 мс +5, до 200 мс +3, до 350 мс +1 · выбранная страна +1 · любимая страна +3 · любимый протокол +4. История работы: от −12 до +6. Баллы не заменяют проверку туннеля.'
-                      : 'Modern protocol +2 · ping up to 100 ms +5, 200 ms +3, 350 ms +1 · selected country +1 · favorite country +3 · preferred protocol +4. Reliability: −12 to +6. Tunnel verification is still required.',
+                  t.pointsSummary,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => _showPointsHelp(context, t),
               ),
               SwitchListTile(
                 title: Text(
-                  t.isRu
-                      ? 'Показывать баллы приоритета'
-                      : 'Show priority points',
+                  t.isRu ? 'Показывать баллы серверов' : 'Show server points',
                 ),
                 subtitle: Text(
                   t.isRu
-                      ? 'Скрыто по умолчанию; сортировка по баллам выбирается отдельно'
-                      : 'Hidden by default; priority sorting is selected separately',
+                      ? 'До 21 балла с расшифровкой по каждому узлу'
+                      : 'Up to 21 points with a per-node breakdown',
                 ),
                 value: state.smartShowPriority,
                 onChanged: state.setSmartShowPriority,
@@ -215,6 +219,17 @@ class ConnectionSettingsPage extends StatelessWidget {
                 ),
               ),
               const _HomeWifiTile(),
+              if (!isDesktopHost)
+                ListTile(
+                  leading: const SettingsLeadingIcon(
+                    Icons.verified_user_rounded,
+                  ),
+                  title: Text(t.checkConnection),
+                  subtitle: Text(t.leakNote, maxLines: 2),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => showLeakTestSheet(context, state),
+                ),
+              if (!isDesktopHost) const _KillSwitchTile(),
               if (!isDesktopHost) const _AlwaysOnVpnTile(),
               if (!isDesktopHost) const _BatteryExemptTile(),
             ],
@@ -239,6 +254,13 @@ class ConnectionSettingsPage extends StatelessWidget {
                     }),
                     value: e,
                   ),
+                const Divider(height: 1),
+                SwitchListTile(
+                  title: Text(t.subscriptionRefreshAutoConfirm),
+                  subtitle: Text(t.subscriptionRefreshAutoConfirmHint),
+                  value: state.subRefreshAutoConfirm,
+                  onChanged: (v) => state.setSubRefreshAutoConfirm(v),
+                ),
               ],
             ),
           ),
@@ -341,17 +363,25 @@ class ConnectionSettingsPage extends StatelessWidget {
             ),
           ),
           SettingsGroup(
-            title: t.isRu ? 'Перед удалением приложения' : 'Before uninstalling',
+            title: t.isRu
+                ? 'Перед удалением приложения'
+                : 'Before uninstalling',
             icon: Icons.delete_outline_rounded,
             children: [
               ListTile(
-                title: Text(t.isRu
-                    ? 'Экспортировать данные и убрать VPN-конфигурации'
-                    : 'Export data and remove VPN configurations'),
-                subtitle: Text(t.isRu
-                    ? 'Сохраните файл резервной копии, затем удалите приложение средствами системы.'
-                    : 'Save the backup file, then uninstall the app using the system.'),
+                title: Text(
+                  t.isRu
+                      ? 'Экспортировать данные и убрать VPN-конфигурации'
+                      : 'Export data and remove VPN configurations',
+                ),
+                subtitle: Text(
+                  t.isRu
+                      ? 'Сохраните файл резервной копии, затем удалите приложение средствами системы.'
+                      : 'Save the backup file, then uninstall the app using the system.',
+                ),
                 onTap: () async {
+                  if (!await confirmPlaintextBackup(context, t)) return;
+                  if (!context.mounted) return;
                   await state.exportBackup();
                   await state.prepareForRemoval();
                 },
@@ -412,6 +442,33 @@ class _BatteryExemptTileState extends State<_BatteryExemptTile>
         await AndroidIntents.openBatteryOptimizationSettings();
         await _refresh();
       },
+    );
+  }
+}
+
+class _KillSwitchTile extends StatelessWidget {
+  const _KillSwitchTile();
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppStateScope.of(context);
+    final t = state.t;
+    final selected = state.selectedProfile;
+    final limited =
+        state.activeCore == VpnCoreId.amneziaWg ||
+        state.activeCore == VpnCoreId.trusttunnel ||
+        selected?.protocol == ProxyProtocol.awg ||
+        selected?.protocol == ProxyProtocol.trusttunnel;
+    return SwitchListTile(
+      secondary: const SettingsLeadingIcon(Icons.gpp_maybe_rounded),
+      title: Text(t.killSwitch),
+      subtitle: Text(
+        limited
+            ? '${t.killSwitchHint}\n${t.killSwitchLimited}'
+            : t.killSwitchHint,
+      ),
+      value: state.killSwitch,
+      onChanged: state.setKillSwitch,
     );
   }
 }
@@ -543,6 +600,207 @@ class _HomeWifiTileState extends State<_HomeWifiTile>
             onSubmitted: (_) => _addTyped(),
           ),
         ],
+      ),
+    );
+  }
+}
+
+Future<void> _showPointsHelp(BuildContext context, AppStrings t) {
+  return showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    isScrollControlled: true,
+    builder: (_) => _PointsHelpSheet(t: t),
+  );
+}
+
+class _PointsHelpSheet extends StatelessWidget {
+  const _PointsHelpSheet({required this.t});
+
+  final AppStrings t;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final ms = t.isRu ? 'мс' : 'ms';
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                t.pointsTitle,
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                t.pointsFootnote,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Icon(
+                    Icons.military_tech_rounded,
+                    size: 18,
+                    color: scheme.tertiary,
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    t.isRu ? 'Максимум 21 балл' : 'Maximum 21 points',
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const Spacer(),
+                  Text(
+                    t.isRu ? 'выше — лучше' : 'higher is better',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              _PointsSection(
+                title: t.pointsPing,
+                rows: [
+                  _PointRowData('≤100 $ms', '+5'),
+                  _PointRowData('≤200 $ms', '+3'),
+                  _PointRowData('≤350 $ms', '+1'),
+                  _PointRowData('≤600 $ms', '0'),
+                  _PointRowData('>600 $ms', '−2…−6'),
+                ],
+              ),
+              _PointsSection(
+                title: t.pointsProtocol,
+                rows: [
+                  _PointRowData(t.pointsModern, '+2'),
+                  _PointRowData(t.pointsFavorite, '+4'),
+                ],
+              ),
+              _PointsSection(
+                title: t.pointsCountry,
+                rows: [
+                  _PointRowData(t.pointsSelected, '+1'),
+                  _PointRowData(t.pointsFavoriteF, '+3'),
+                ],
+              ),
+              _PointsSection(
+                title: t.pointsHistory,
+                rows: [
+                  _PointRowData(t.isRu ? 'Успех' : 'Success', '+2'),
+                  _PointRowData(t.isRu ? 'Сбой' : 'Failure', '−4'),
+                ],
+                hint: t.pointsHistoryHint,
+              ),
+              const SizedBox(height: 4),
+              Text(
+                t.pointsHigher,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PointRowData {
+  const _PointRowData(this.label, this.value);
+
+  final String label;
+  final String value;
+}
+
+class _PointsSection extends StatelessWidget {
+  const _PointsSection({required this.title, required this.rows, this.hint});
+
+  final String title;
+  final List<_PointRowData> rows;
+  final String? hint;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: theme.textTheme.labelMedium?.copyWith(
+              color: scheme.onSurfaceVariant,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 8),
+          for (var i = 0; i < rows.length; i++) ...[
+            if (i > 0) const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(rows[i].label, style: theme.textTheme.bodyMedium),
+                ),
+                _PointBadge(value: rows[i].value),
+              ],
+            ),
+          ],
+          if (hint != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              hint!,
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+                height: 1.3,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _PointBadge extends StatelessWidget {
+  const _PointBadge({required this.value});
+
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+      decoration: BoxDecoration(
+        color: scheme.primary.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Text(
+        value,
+        style: theme.textTheme.labelMedium?.copyWith(
+          color: scheme.primary,
+          fontWeight: FontWeight.w700,
+        ),
       ),
     );
   }

@@ -45,8 +45,8 @@ Future<ThroughProbeResult> probeThroughDirectHttp({
 /// True when [statusCode] means the through-path reached a real origin.
 bool isThroughProbeStatusOk(int statusCode, {String? url}) =>
     url != null && isGenerate204Url(url)
-        ? statusCode == 204
-        : statusCode >= 200 && statusCode < 400;
+    ? statusCode == 204
+    : statusCode >= 200 && statusCode < 400;
 
 /// Prefer HEAD only for empty generate_204-style probes; HTML sites need GET.
 bool preferHeadForThroughUrl(String url) {
@@ -84,6 +84,26 @@ Future<ThroughProbeResult> _probeThroughHttpClient({
         timeout: timeout,
       );
       if (latencyMs == null) return const ThroughProbeResult();
+      if (!preferHeadForThroughUrl(url)) {
+        // User URL may be t.me / a portal page; require a neutral 204 too so
+        // "ping" means the node can actually carry a request end to end.
+        final verifyTimeout = const Duration(seconds: 3);
+        var verified = await probeHttpStatus(
+          client,
+          kThroughLatencyUrlSecure,
+          method: 'HEAD',
+          timeout: verifyTimeout,
+        );
+        // One fallback, not four attempts: dead nodes must not spend the
+        // whole batch budget on verification.
+        verified ??= await probeHttpStatus(
+          client,
+          'https://cp.cloudflare.com/generate_204',
+          method: 'GET',
+          timeout: verifyTimeout,
+        );
+        if (verified == null) return const ThroughProbeResult();
+      }
     }
     double? mbps;
     if (measureSpeed) {
@@ -139,7 +159,8 @@ Future<String?> fetchPublicIp({
     try {
       return await withSocksHttpBridge(
         socksPort,
-        (proxy) => _fetchPublicIp(timeout, 'PROXY 127.0.0.1:$proxy'),
+        (proxy, auth) =>
+            _fetchPublicIp(timeout, 'PROXY 127.0.0.1:$proxy', auth: auth),
       );
     } catch (_) {
       return null;
@@ -148,10 +169,15 @@ Future<String?> fetchPublicIp({
   return _fetchPublicIp(timeout, 'DIRECT');
 }
 
-Future<String?> _fetchPublicIp(Duration timeout, String route) async {
+Future<String?> _fetchPublicIp(
+  Duration timeout,
+  String route, {
+  BridgeAuth? auth,
+}) async {
   final client = HttpClient();
   client.connectionTimeout = timeout;
   client.findProxy = (_) => route;
+  installBridgeProxyAuth(client, auth);
   try {
     final req = await client
         .getUrl(Uri.parse('https://api.ipify.org'))
@@ -160,14 +186,85 @@ Future<String?> _fetchPublicIp(Duration timeout, String route) async {
     if (res.statusCode < 200 || res.statusCode >= 400) return null;
     // No unbounded body read: a stalled or slow-drip peer would keep the
     // "checking exit IP" spinner alive forever.
-    final body = (await res
-            .transform(utf8.decoder)
-            .join()
-            .timeout(timeout))
+    final body = (await res.transform(utf8.decoder).join().timeout(timeout))
         .trim();
     if (body.isEmpty || body.length > 64) return null;
     if (body.contains(' ') || body.contains('<')) return null;
     return body;
+  } catch (_) {
+    return null;
+  } finally {
+    client.close(force: true);
+  }
+}
+
+/// Exit IP plus the country Cloudflare reports for it.
+class ExitInfo {
+  const ExitInfo({required this.ip, this.countryCode});
+
+  final String ip;
+  final String? countryCode;
+}
+
+/// Cloudflare `/cdn-cgi/trace` is a flat `key=value` body with `ip=` and
+/// `loc=` (ISO country). Kept pure so it can be unit-tested.
+ExitInfo? parseExitTrace(String body) {
+  final map = <String, String>{};
+  for (final line in body.split('\n')) {
+    final i = line.indexOf('=');
+    if (i <= 0) continue;
+    map[line.substring(0, i).trim()] = line.substring(i + 1).trim();
+  }
+  final ip = (map['ip'] ?? '').trim();
+  if (ip.isEmpty || ip.length > 64 || ip.contains(' ')) return null;
+  final loc = (map['loc'] ?? '').trim().toUpperCase();
+  return ExitInfo(ip: ip, countryCode: loc.length == 2 ? loc : null);
+}
+
+/// Public IP and its country through the live tunnel. Falls back to ipify
+/// when the trace endpoint is blocked, keeping the old IP behaviour.
+Future<ExitInfo?> fetchExitInfo({
+  Duration timeout = const Duration(seconds: 6),
+  int? socksPort,
+}) async {
+  if (socksPort != null) {
+    try {
+      final trace = await withSocksHttpBridge(
+        socksPort,
+        (proxy, auth) =>
+            _fetchExitTrace(timeout, 'PROXY 127.0.0.1:$proxy', auth: auth),
+      );
+      if (trace != null) return trace;
+      final ip = await fetchPublicIp(timeout: timeout, socksPort: socksPort);
+      return ip == null ? null : ExitInfo(ip: ip);
+    } catch (_) {
+      return null;
+    }
+  }
+  final trace = await _fetchExitTrace(timeout, 'DIRECT');
+  if (trace != null) return trace;
+  final ip = await fetchPublicIp(timeout: timeout);
+  return ip == null ? null : ExitInfo(ip: ip);
+}
+
+Future<ExitInfo?> _fetchExitTrace(
+  Duration timeout,
+  String route, {
+  BridgeAuth? auth,
+}) async {
+  final client = HttpClient();
+  client.connectionTimeout = timeout;
+  client.findProxy = (_) => route;
+  installBridgeProxyAuth(client, auth);
+  try {
+    final req = await client
+        .getUrl(Uri.parse('https://cloudflare.com/cdn-cgi/trace'))
+        .timeout(timeout);
+    final res = await req.close().timeout(timeout);
+    if (res.statusCode < 200 || res.statusCode >= 400) return null;
+    final body = (await res.transform(utf8.decoder).join().timeout(timeout))
+        .trim();
+    return parseExitTrace(body);
   } catch (_) {
     return null;
   } finally {

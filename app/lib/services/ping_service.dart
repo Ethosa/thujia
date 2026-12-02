@@ -52,7 +52,9 @@ enum PingProgressPhase {
 }
 
 /// Through-ping / TCP workers. Explicit «Ping» is a burst; auto-ping stays light.
-const kPingThroughWorkersInteractive = 48;
+/// Phones get a smaller burst: 48 inbounds plus 1 MB speed downloads per node
+/// pinned the CPU and made the UI crawl on mid-range devices.
+const kPingThroughWorkersInteractive = 32;
 const kPingThroughWorkersBackground = 3;
 const kPingSocksWorkersInteractive = 8;
 const kPingSocksWorkersBackground = 2;
@@ -77,6 +79,28 @@ const kPingThroughParallelChunksBackground = 1;
 
 /// Port gap between parallel probe chunks so inbounds do not overlap.
 const kPingThroughChunkPortStride = 64;
+
+/// How many HTTP handshakes may run inside one probe core at once.
+///
+/// 48 is fine on a desktop; on a phone it means two Go runtimes plus up to 96
+/// concurrent TLS handshakes, which starves the UI thread and makes the whole
+/// app crawl during a ping. Phones get a window sized to their core count.
+int throughBatchHttpConcurrency({required bool desktop}) {
+  if (desktop) return kThroughBatchHttpConcurrency;
+  final cores = Platform.numberOfProcessors;
+  // Three handshakes per core keeps TLS work overlapped without starving the
+  // Flutter UI and the tunnel process on a phone.
+  return (cores * 3).clamp(12, 32);
+}
+
+/// Probe core processes running side by side.
+int throughParallelChunks({required bool interactive, required bool desktop}) {
+  if (!interactive) return kPingThroughParallelChunksBackground;
+  if (desktop) return kPingThroughParallelChunksInteractive;
+  // One process is enough to saturate a phone's network; a second one only
+  // doubles the CPU cost.
+  return 1;
+}
 
 /// A probe result belongs to the generation and route epoch that started it.
 /// Connect/disconnect bumps the epoch; those replies must not be stored as dead.
@@ -334,8 +358,10 @@ class PingService {
   static bool isSocksSidecarProbe(Profile profile, {VpnCoreId? core}) {
     if (core == VpnCoreId.mihomo) return true;
     return switch (profile.protocol) {
-      ProxyProtocol.mieru ||
-      ProxyProtocol.trusttunnel ||
+      // Mieru and TrustTunnel are sidecar-only on desktop; on mobile libbox
+      // carries them natively.
+      ProxyProtocol.mieru => core == VpnCoreId.mieru,
+      ProxyProtocol.trusttunnel => core == VpnCoreId.trusttunnel,
       ProxyProtocol.qwdtt ||
       ProxyProtocol.csqtt ||
       ProxyProtocol.openflux ||
@@ -352,7 +378,6 @@ class PingService {
   }) {
     if (isAmneziaWg(profile)) return !desktop;
     if (isUdpTunnel(profile)) return true;
-    if (!desktop && profile.protocol == ProxyProtocol.trusttunnel) return true;
     return false;
   }
 
@@ -371,6 +396,10 @@ class PingService {
     final hostPing = <Profile>[];
     for (final p in batch) {
       if (isAmneziaWg(p)) {
+        // Desktop keeps the amneziawg-android sidecar. Android cannot carry a
+        // WireGuard endpoint through the isolated probe process (no
+        // VpnService), so offline AWG rows fall back to host RTT. The live
+        // selected node is probed through the native mixed inbound.
         if (desktop) {
           awgNative.add(p);
         } else {

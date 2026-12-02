@@ -9,6 +9,7 @@ import 'package:vpn_mastery/widgets/connect_steps_panel.dart';
 import 'package:vpn_mastery/widgets/country_flag_icon.dart';
 import 'package:vpn_mastery/widgets/empty_state.dart';
 import 'package:vpn_mastery/widgets/expandable_error.dart';
+import 'package:vpn_mastery/widgets/priority_sheet.dart';
 import 'package:vpn_mastery/widgets/sensitive_blur.dart';
 import 'package:vpn_mastery/widgets/status_pulse.dart';
 import 'package:vpn_mastery/widgets/traffic_strip.dart';
@@ -199,19 +200,51 @@ class SmartConnectBoard extends StatelessWidget {
                 t: t,
                 profile: profile,
                 ping: ping,
+                pingIsTcp: state.isTcpDisplayPing(profile.id),
                 core: state.heroCoreLabel(profile),
                 hideAddress: state.hidePersonalInfo,
               ),
             ],
             if (state.smartShowPriority &&
                 profile != null &&
-                state.smartPriorityOf(profile) != null) ...[
-              const SizedBox(height: 8),
-              Text(
-                state.smartPriorityOf(profile)!.explain(russian: t.isRu),
-                textAlign: TextAlign.center,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: scheme.onSurfaceVariant,
+                state.smartPriorityOf(profile, forDisplay: true) != null) ...[
+              const SizedBox(height: 6),
+              InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: interactive
+                    ? () => showPrioritySheet(
+                        context,
+                        state: state,
+                        profile: profile,
+                      )
+                    : null,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          state
+                              .smartPriorityOf(profile, forDisplay: true)!
+                              .explain(russian: t.isRu),
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        size: 16,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ],
@@ -469,6 +502,7 @@ class _NodePlaque extends StatelessWidget {
     required this.t,
     required this.profile,
     required this.ping,
+    this.pingIsTcp = false,
     required this.core,
     required this.hideAddress,
   });
@@ -476,6 +510,7 @@ class _NodePlaque extends StatelessWidget {
   final AppStrings t;
   final Profile profile;
   final int? ping;
+  final bool pingIsTcp;
   final String? core;
   final bool hideAddress;
 
@@ -518,7 +553,7 @@ class _NodePlaque extends StatelessWidget {
                 ),
                 if (ping != null)
                   Text(
-                    t.ms(ping!),
+                    '${t.ms(ping!)}${pingIsTcp ? ' · TCP' : ''}',
                     style: theme.textTheme.titleSmall?.copyWith(
                       color: scheme.pingColor(ping),
                       fontWeight: FontWeight.w700,

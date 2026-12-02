@@ -141,10 +141,6 @@ object VpnCoreControl {
                 action = OlcrtcVpnService.ACTION_START
                 putExtra(OlcrtcVpnService.EXTRA_CONFIG, config)
             }
-            "mieru" -> Intent(app, MieruVpnService::class.java).apply {
-                action = MieruVpnService.ACTION_START
-                putExtra(BinaryHevVpnService.EXTRA_CONFIG, config)
-            }
             "qwdtt" -> Intent(app, QwdttVpnService::class.java).apply {
                 action = QwdttVpnService.ACTION_START
                 putExtra(BinaryHevVpnService.EXTRA_CONFIG, config)
@@ -203,9 +199,6 @@ object VpnCoreControl {
             }
             "olcrtc" -> Intent(app, OlcrtcVpnService::class.java).apply {
                 action = OlcrtcVpnService.ACTION_UPDATE_NOTIF
-            }
-            "mieru" -> Intent(app, MieruVpnService::class.java).apply {
-                action = MieruVpnService.ACTION_UPDATE_NOTIF
             }
             "qwdtt" -> Intent(app, QwdttVpnService::class.java).apply {
                 action = QwdttVpnService.ACTION_UPDATE_NOTIF
@@ -277,15 +270,6 @@ object VpnCoreControl {
                 running,
             )
         }
-        if (keepCoreId != "mieru") {
-            stopIsolated(
-                app,
-                ":mieru",
-                MieruVpnService::class.java,
-                MieruVpnService.ACTION_STOP,
-                running,
-            )
-        }
         if (keepCoreId != "qwdtt") {
             stopIsolated(
                 app,
@@ -336,7 +320,6 @@ object VpnCoreControl {
     }
 
     private fun wrapSocksPort(coreId: String): Int = when (coreId) {
-        "mieru" -> MieruVpnService.SOCKS_PORT
         "qwdtt" -> QwdttVpnService.SOCKS_PORT
         "csqtt" -> CsqttVpnService.SOCKS_PORT
         "openflux" -> OpenfluxVpnService.SOCKS_PORT
@@ -350,7 +333,6 @@ object VpnCoreControl {
         "csqtt" -> 45_000L
         "openflux" -> 30_000L
         "olcrtc" -> 60_000L
-        "mieru" -> 20_000L
         "mihomo" -> 25_000L
         else -> 15_000L
     }

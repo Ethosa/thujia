@@ -708,9 +708,6 @@ class _ServerTableState extends State<_ServerTable> {
             : null,
       );
     } else {
-      final canConnect = <String, bool>{
-        for (final p in rows) p.id: state.canConnectProfile(p),
-      };
       body = LayoutBuilder(
         builder: (context, constraints) {
           _applyLayout(constraints.maxWidth);
@@ -740,7 +737,6 @@ class _ServerTableState extends State<_ServerTable> {
                       profile: p,
                       index: i + 1,
                       selected: p.id == state.selectedProfileId,
-                      blocked: !(canConnect[p.id] ?? true),
                       odd: i.isOdd,
                       ids: _ids,
                       widths: _widths,
@@ -954,7 +950,6 @@ class _DataRow extends StatelessWidget {
     required this.profile,
     required this.index,
     required this.selected,
-    required this.blocked,
     required this.odd,
     required this.ids,
     required this.widths,
@@ -964,7 +959,6 @@ class _DataRow extends StatelessWidget {
   final Profile profile;
   final int index;
   final bool selected;
-  final bool blocked;
   final bool odd;
   final List<String> ids;
   final Map<String, double> widths;
@@ -990,10 +984,10 @@ class _DataRow extends StatelessWidget {
     final pingText = ping != null
         ? t.ms(ping)
         : pending
-            ? '…'
-            : state.isPingStale(profile.id)
-                ? (t.isRu ? 'Устар.' : 'Stale')
-                : t.timeout;
+        ? '…'
+        : state.isPingStale(profile.id)
+        ? (t.isRu ? 'Устар.' : 'Stale')
+        : t.timeout;
     final speed = state.showServerSpeedColumn ? state.speeds[profile.id] : null;
     final speedText = !state.showServerSpeedColumn
         ? null
@@ -1006,6 +1000,7 @@ class _DataRow extends StatelessWidget {
         hide && DisplayLabels.isAddressLabel(title, server: profile.server);
     final muted = scheme.onSurfaceVariant;
     final rule = _tableRule(scheme);
+    final blocked = !state.canConnectProfile(profile);
     final bg = selected
         ? scheme.primary.withValues(alpha: 0.16)
         : odd
@@ -1051,6 +1046,7 @@ class _DataRow extends StatelessWidget {
                       scheme: scheme,
                       muted: muted,
                       hide: hide,
+                      blocked: blocked,
                       blurTitle: blurTitle,
                       title: title,
                       pingText: pingText,
@@ -1075,6 +1071,7 @@ class _DataRow extends StatelessWidget {
     required ColorScheme scheme,
     required Color muted,
     required bool hide,
+    required bool blocked,
     required bool blurTitle,
     required String title,
     required String pingText,
@@ -1149,10 +1146,7 @@ class _DataRow extends StatelessWidget {
             profile.server,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: AppType.mono(
-              size: 11,
-              color: muted.withValues(alpha: 0.9),
-            ),
+            style: AppType.mono(size: 11, color: muted.withValues(alpha: 0.9)),
           ),
         );
       case 'port':
@@ -1204,4 +1198,3 @@ Color _tableFrame(ColorScheme scheme) {
   final dark = scheme.brightness == Brightness.dark;
   return scheme.onSurface.withValues(alpha: dark ? 0.12 : 0.10);
 }
-

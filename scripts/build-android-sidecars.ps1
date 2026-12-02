@@ -41,13 +41,6 @@ foreach ($name in $names) {
     $env:GOOS = 'android'
     $env:GOARCH = $t.Arch
 
-    Push-Location (Join-Path $Root 'third_party\mieru')
-    try {
-        go build -trimpath -buildmode=pie -ldflags='-s -w' `
-            -o (Join-Path $out 'libmieru.so') .\cmd\mieru
-        if ($LASTEXITCODE -ne 0) { throw "mieru build failed for $($t.Abi)" }
-    } finally { Pop-Location }
-
     Push-Location (Join-Path $Root 'third_party\qwdtt\go_client')
     try {
         go build -trimpath -buildmode=pie -ldflags='-s -w -checklinkname=0' `
@@ -92,7 +85,6 @@ foreach ($name in $names) {
         Copy-Item $built (Join-Path $out 'libcsqtt.so') -Force
     } finally { Pop-Location }
 
-    Set-Content (Join-Path $out 'libmieru.version.txt') $Versions['MIERU_VERSION'] -Encoding ascii
     Set-Content (Join-Path $out 'libqwdtt.version.txt') $Versions['QWDTT_VERSION'] -Encoding ascii
     Set-Content (Join-Path $out 'libcsqtt.version.txt') $Versions['CSQTT_VERSION'] -Encoding ascii
     Set-Content (Join-Path $out 'libopenflux.version.txt') $Versions['OPENFLUX_SHA'] -Encoding ascii

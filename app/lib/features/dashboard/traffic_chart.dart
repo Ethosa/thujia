@@ -14,9 +14,7 @@ List<double> lerpBpsSeries(List<double> from, List<double> to, double t) {
     return [for (final v in to) v * k];
   }
   final src = resampleSeries(from, to.length);
-  return [
-    for (var i = 0; i < to.length; i++) src[i] + (to[i] - src[i]) * k,
-  ];
+  return [for (var i = 0; i < to.length; i++) src[i] + (to[i] - src[i]) * k];
 }
 
 List<double> resampleSeries(List<double> src, int n) {
@@ -25,8 +23,7 @@ List<double> resampleSeries(List<double> src, int n) {
   if (src.length == n) return src;
   if (n == 1) return [src.last];
   return [
-    for (var i = 0; i < n; i++)
-      _sampleAt(src, i * (src.length - 1) / (n - 1)),
+    for (var i = 0; i < n; i++) _sampleAt(src, i * (src.length - 1) / (n - 1)),
   ];
 }
 
@@ -51,14 +48,8 @@ Path smoothLine(List<Offset> pts) {
     final p1 = pts[i];
     final p2 = pts[i + 1];
     final p3 = pts[i + 2 < pts.length ? i + 2 : i + 1];
-    final c1 = Offset(
-      p1.dx + (p2.dx - p0.dx) / 6,
-      p1.dy + (p2.dy - p0.dy) / 6,
-    );
-    final c2 = Offset(
-      p2.dx - (p3.dx - p1.dx) / 6,
-      p2.dy - (p3.dy - p1.dy) / 6,
-    );
+    final c1 = Offset(p1.dx + (p2.dx - p0.dx) / 6, p1.dy + (p2.dy - p0.dy) / 6);
+    final c2 = Offset(p2.dx - (p3.dx - p1.dx) / 6, p2.dy - (p3.dy - p1.dy) / 6);
     path.cubicTo(c1.dx, c1.dy, c2.dx, c2.dy, p2.dx, p2.dy);
   }
   return path;
@@ -115,9 +106,19 @@ class _TrafficChartState extends State<TrafficChart>
   void didUpdateWidget(covariant TrafficChart old) {
     super.didUpdateWidget(old);
     if (!identical(old.samples, widget.samples)) {
+      // A 1 Hz zero-traffic sample changes only the list identity. Animating
+      // 600 points into 600 identical points every second kept a phone GPU
+      // busy for most of each frame; snap flat windows instead.
+      final oldLast = old.samples.isEmpty ? null : old.samples.last;
+      final newLast = widget.samples.isEmpty ? null : widget.samples.last;
+      final flat =
+          oldLast != null &&
+          newLast != null &&
+          oldLast.rxBps == newLast.rxBps &&
+          oldLast.txBps == newLast.txBps;
       _capture(
         widget.samples,
-        instant: MediaQuery.disableAnimationsOf(context),
+        instant: flat || MediaQuery.disableAnimationsOf(context),
       );
       _syncPulse();
     }
@@ -126,8 +127,11 @@ class _TrafficChartState extends State<TrafficChart>
 
   void _syncPulse() {
     final reduce = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
-    final idle = widget.samples.length < 2;
-    if (!reduce && (widget.live || idle)) {
+    // The idle "breathing" wave used to repeat forever even with no data at
+    // all: constant 60 fps repaints on a dashboard nobody was watching.
+    final flowing =
+        widget.live && widget.samples.any((s) => s.rxBps > 0 || s.txBps > 0);
+    if (!reduce && flowing) {
       if (!_pulse.isAnimating) _pulse.repeat();
     } else {
       _pulse
@@ -157,14 +161,13 @@ class _TrafficChartState extends State<TrafficChart>
     }
   }
 
-  List<double> _displayRx() =>
-      lerpBpsSeries(_fromRx, _toRx, _morph.value);
+  List<double> _displayRx() => lerpBpsSeries(_fromRx, _toRx, _morph.value);
 
-  List<double> _displayTx() =>
-      lerpBpsSeries(_fromTx, _toTx, _morph.value);
+  List<double> _displayTx() => lerpBpsSeries(_fromTx, _toTx, _morph.value);
 
   double _displayMax() =>
-      _fromMax + (_toMax - _fromMax) * Curves.easeOutCubic.transform(_morph.value);
+      _fromMax +
+      (_toMax - _fromMax) * Curves.easeOutCubic.transform(_morph.value);
 
   @override
   void dispose() {
@@ -233,11 +236,7 @@ class _IdleWave extends StatelessWidget {
 }
 
 class _IdlePainter extends CustomPainter {
-  _IdlePainter({
-    required this.phase,
-    required this.color,
-    required this.fill,
-  });
+  _IdlePainter({required this.phase, required this.color, required this.fill});
 
   final double phase;
   final Color color;

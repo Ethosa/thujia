@@ -2,7 +2,10 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:vpn_mastery/features/subscription/uri_parsers.dart';
+import 'package:vpn_mastery/features/vpn/awg_config.dart';
+import 'package:vpn_mastery/features/vpn/mieru_config.dart';
 import 'package:vpn_mastery/features/vpn/singbox_outbound.dart';
+import 'package:vpn_mastery/features/vpn/trusttunnel_config.dart';
 import 'package:vpn_mastery/models/profile.dart';
 import 'package:vpn_mastery/services/adblock_catalog.dart';
 import 'package:vpn_mastery/services/app_bypass.dart';
@@ -19,10 +22,11 @@ class SingboxConfigBuilder {
   static const hevPath = 'hev+socks';
 
   /// Honor libbox TUN never delivers app TCP (`found package name` then
-  /// silence). Every Android sing-box protocol except WireGuard (endpoint +
-  /// protect-before-DNS) goes VpnService → hev → SOCKS.
+  /// silence). Every Android sing-box protocol except WireGuard/AmneziaWG
+  /// (endpoint + protect-before-DNS) goes VpnService → hev → SOCKS.
   static bool androidUsesHevSocks(Profile profile) =>
-      profile.protocol != ProxyProtocol.wireguard;
+      profile.protocol != ProxyProtocol.wireguard &&
+      profile.protocol != ProxyProtocol.awg;
 
   static String build(
     Profile profile, {
@@ -37,10 +41,14 @@ class SingboxConfigBuilder {
   }) {
     final policy =
         route ?? RoutePolicy(bypassMode: bypassMode, packages: bypassPackages);
+    final effectiveOverride = profile.protocol == ProxyProtocol.awg &&
+            outboundOverride == null
+        ? AwgConfigBuilder.wireGuardOutbound(profile)
+        : outboundOverride;
     final outbound = prepareOutbound(
       profile,
       tag: tag,
-      outboundOverride: outboundOverride,
+      outboundOverride: effectiveOverride,
     );
 
     // Honor libbox TUN never logs `inbound connection` for app TCP (1.0.31–32).
@@ -54,9 +62,11 @@ class SingboxConfigBuilder {
         tech: tech,
         route: policy,
         processRules: !packageBypass,
+        tcpOnly: !supportsUdpRelay(profile),
       );
     }
-    if (profile.protocol == ProxyProtocol.wireguard) {
+    if (profile.protocol == ProxyProtocol.wireguard ||
+        profile.protocol == ProxyProtocol.awg) {
       return _buildWireGuardEndpoint(
         outbound: outbound,
         tag: tag,
@@ -125,7 +135,10 @@ class SingboxConfigBuilder {
     final config = <String, dynamic>{
       'log': {'level': tech.effectiveSingboxLevel, 'timestamp': true},
       'dns': {
-        'servers': dnsServers(tech),
+        'servers': dnsServers(
+          tech,
+          forceTcp: profile.protocol == ProxyProtocol.mieru,
+        ),
         'final': 'remote',
         'strategy': tech.dnsStrategy.wireValue,
       },
@@ -172,6 +185,7 @@ class SingboxConfigBuilder {
     String preSharedKey = '',
     int? persistentKeepalive,
     int? mtu,
+    Map<String, dynamic>? amnezia,
     TunTechOptions tech = const TunTechOptions(),
     RoutePolicy route = const RoutePolicy(),
   }) {
@@ -185,6 +199,7 @@ class SingboxConfigBuilder {
         if (preSharedKey.isNotEmpty) 'pre_shared_key': preSharedKey,
         'persistent_keepalive_interval': ?persistentKeepalive,
         'mtu': ?mtu,
+        if (amnezia != null && amnezia.isNotEmpty) 'amnezia': amnezia,
       },
       tag: 'proxy',
       bypassMode: route.bypassMode,
@@ -241,6 +256,8 @@ class SingboxConfigBuilder {
     final keepAlive = outbound['persistent_keepalive_interval'] is int
         ? outbound['persistent_keepalive_interval'] as int
         : int.tryParse('${outbound['persistent_keepalive_interval'] ?? ''}');
+    final amnezia = outbound['amnezia'];
+    final hasAmnezia = amnezia is Map && amnezia.isNotEmpty;
 
     final allowed = <String>['0.0.0.0/0'];
     if (tech.enableIpv6) allowed.add('::/0');
@@ -263,12 +280,24 @@ class SingboxConfigBuilder {
       'log': {'level': tech.effectiveSingboxLevel, 'timestamp': true},
       'dns': {
         'servers': [
-          {'type': 'udp', 'tag': 'local', 'server': dnsLocal},
+          // UDP/53 through AmneziaWG is often blackholed; TCP DNS rides the
+          // same TCP path as the apps (and the TT fix proved it on these exits).
+          {'type': 'tcp', 'tag': 'local', 'server': dnsLocal},
         ],
         'final': 'local',
         'strategy': tech.dnsStrategy.wireValue,
       },
-      'inbounds': [tun],
+      'inbounds': [
+        tun,
+        // Health/leak checks and the exit-IP card use this loopback proxy;
+        // the WireGuard endpoint has no SOCKS otherwise.
+        {
+          'type': 'mixed',
+          'tag': 'mixed-in',
+          'listen': '127.0.0.1',
+          'listen_port': mixedListenPort,
+        },
+      ],
       'outbounds': [
         {'type': 'direct', 'tag': 'direct'},
       ],
@@ -279,6 +308,7 @@ class SingboxConfigBuilder {
           'mtu': mtu.clamp(1280, 9000),
           'address': addresses,
           'private_key': privateKey,
+          if (hasAmnezia) 'amnezia': Map<String, dynamic>.from(amnezia),
           'peers': [
             {
               'address': server,
@@ -342,6 +372,7 @@ class SingboxConfigBuilder {
     required TunTechOptions tech,
     RoutePolicy route = const RoutePolicy(),
     bool processRules = false,
+    bool tcpOnly = false,
   }) {
     if ('${outbound['type']}'.toLowerCase() == 'naive') {
       outbound['udp_over_tcp'] = {'enabled': true};
@@ -349,11 +380,16 @@ class SingboxConfigBuilder {
     final dnsLocal = tech.dnsLocal.trim().isEmpty
         ? '1.1.1.1'
         : tech.dnsLocal.trim();
+    final mieruOutbound = '${outbound['type']}'.toLowerCase() == 'mieru';
     final config = <String, dynamic>{
       'log': {'level': tech.effectiveSingboxLevel, 'timestamp': true},
       'dns': {
         'servers': [
-          {'type': 'udp', 'tag': 'local', 'server': dnsLocal},
+          {
+            'type': tcpOnly || mieruOutbound ? 'tcp' : 'udp',
+            'tag': 'local',
+            'server': dnsLocal,
+          },
         ],
         'final': 'local',
         'strategy': tech.dnsStrategy.wireValue,
@@ -375,6 +411,10 @@ class SingboxConfigBuilder {
         'default_domain_resolver': 'local',
         'final': tag,
         'rules': [
+          // TCP-only outbounds have no UDP ASSOCIATE: reject QUIC/UDP instead
+          // of letting the SOCKS wrapper time out on every packet.
+          if (tcpOnly) {'protocol': 'quic', 'action': 'reject'},
+          if (tcpOnly) {'network': 'udp', 'action': 'reject'},
           // TCP-only Naive: sniff stalls at pre-match on this libbox (1.0.32).
           if (tech.allowLan) {'ip_is_private': true, 'outbound': 'direct'},
         ],
@@ -404,19 +444,22 @@ class SingboxConfigBuilder {
     Map<String, dynamic> outbound, {
     int listenPort = 18800,
   }) {
+    // Mirror the live TUN config without the TUN: mixed inbound, one endpoint
+    // as the final route, and the same resolver. The batch shape (HTTP inbound
+    // + rule routing, final direct) sent DNS outside the tunnel and timed out.
     return jsonEncode({
       'log': {'level': 'warn', 'timestamp': true},
       'dns': {
         'servers': [
-          {'type': 'udp', 'tag': 'local', 'server': '8.8.8.8'},
+          {'type': 'tcp', 'tag': 'local', 'server': '1.1.1.1'},
         ],
         'final': 'local',
         'strategy': 'ipv4_only',
       },
       'inbounds': [
         {
-          'type': 'http',
-          'tag': 'http-in',
+          'type': 'mixed',
+          'tag': 'mixed-in',
           'listen': '127.0.0.1',
           'listen_port': listenPort,
         },
@@ -427,8 +470,12 @@ class SingboxConfigBuilder {
       'endpoints': [_wireGuardEndpoint(outbound, tag: 'proxy')],
       'route': {
         'auto_detect_interface': true,
+        'default_domain_resolver': 'local',
         'final': 'proxy',
-        'rules': <Map<String, dynamic>>[],
+        'rules': [
+          {'port': 53, 'action': 'hijack-dns'},
+          {'protocol': 'dns', 'action': 'hijack-dns'},
+        ],
       },
     });
   }
@@ -448,13 +495,10 @@ class SingboxConfigBuilder {
         'listen': '127.0.0.1',
         'listen_port': basePort + i,
       });
-      endpoints.add(
-        _wireGuardEndpoint(
-          outbounds[i],
-          tag: 'proxy-$i',
-          addressOverride: ['10.66.${i ~/ 250}.${2 + (i % 250)}/32'],
-        ),
-      );
+      // Keep the address issued by the server. AmneziaWG/WireGuard servers
+      // enforce cryptokey routing on the peer's AllowedIPs; overriding it to
+      // a synthetic 10.66.x.y made every batch probe time out.
+      endpoints.add(_wireGuardEndpoint(outbounds[i], tag: 'proxy-$i'));
       rules.add({
         'inbound': ['http-in-$i'],
         'action': 'route',
@@ -465,7 +509,7 @@ class SingboxConfigBuilder {
       'log': {'level': 'warn', 'timestamp': true},
       'dns': {
         'servers': [
-          {'type': 'udp', 'tag': 'local', 'server': '8.8.8.8'},
+          {'type': 'tcp', 'tag': 'local', 'server': '1.1.1.1'},
         ],
         'final': 'local',
         'strategy': 'ipv4_only',
@@ -486,7 +530,6 @@ class SingboxConfigBuilder {
   static Map<String, dynamic> _wireGuardEndpoint(
     Map<String, dynamic> outbound, {
     required String tag,
-    List<String>? addressOverride,
   }) {
     final server = '${outbound['server'] ?? ''}'.trim();
     final port = outbound['server_port'] is int
@@ -498,7 +541,7 @@ class SingboxConfigBuilder {
     if (server.isEmpty || privateKey.isEmpty || publicKey.isEmpty) {
       throw StateError('wireguard probe missing keys or server');
     }
-    final addresses = addressOverride ?? _wireGuardLocalAddresses(outbound);
+    final addresses = _wireGuardLocalAddresses(outbound);
     final mtu = outbound['mtu'] is int
         ? outbound['mtu'] as int
         : int.tryParse('${outbound['mtu'] ?? ''}') ?? 1280;
@@ -508,12 +551,15 @@ class SingboxConfigBuilder {
     final keepAlive = outbound['persistent_keepalive_interval'] is int
         ? outbound['persistent_keepalive_interval'] as int
         : int.tryParse('${outbound['persistent_keepalive_interval'] ?? ''}');
+    final amnezia = outbound['amnezia'];
     return {
       'type': 'wireguard',
       'tag': tag,
       'mtu': mtu.clamp(1280, 9000),
       'address': addresses,
       'private_key': privateKey,
+      if (amnezia is Map && amnezia.isNotEmpty)
+        'amnezia': Map<String, dynamic>.from(amnezia),
       'peers': [
         {
           'address': server,
@@ -556,6 +602,11 @@ class SingboxConfigBuilder {
     int listenPort = 18765,
     Map<String, dynamic>? outboundOverride,
   }) {
+    if (profile.protocol == ProxyProtocol.awg) {
+      final outbound =
+          outboundOverride ?? AwgConfigBuilder.wireGuardOutbound(profile);
+      return buildWireGuardProbe(outbound, listenPort: listenPort);
+    }
     final outbound = prepareOutbound(
       profile,
       tag: 'proxy',
@@ -565,7 +616,7 @@ class SingboxConfigBuilder {
       'log': {'level': 'warn', 'timestamp': true},
       'dns': {
         'servers': [
-          {'type': 'udp', 'tag': 'local', 'server': '8.8.8.8'},
+          {'type': 'tcp', 'tag': 'local', 'server': '1.1.1.1'},
         ],
         'final': 'local',
         'strategy': 'ipv4_only',
@@ -637,7 +688,7 @@ class SingboxConfigBuilder {
       'log': {'level': 'warn', 'timestamp': true},
       'dns': {
         'servers': [
-          {'type': 'udp', 'tag': 'local', 'server': '8.8.8.8'},
+          {'type': 'tcp', 'tag': 'local', 'server': '1.1.1.1'},
         ],
         'final': 'local',
         'strategy': 'ipv4_only',
@@ -810,6 +861,18 @@ class SingboxConfigBuilder {
     required String tag,
     Map<String, dynamic>? outboundOverride,
   }) {
+    if (profile.protocol == ProxyProtocol.mieru) {
+      // sing-box-extended has a native Mieru outbound with a flat schema.
+      final mieru = MieruConfigBuilder.outbound(profile);
+      mieru['tag'] = tag;
+      return mieru;
+    }
+    if (profile.protocol == ProxyProtocol.trusttunnel) {
+      // sing-box-extended has a native TrustTunnel outbound.
+      final trustTunnel = TrustTunnelConfigBuilder.outbound(profile);
+      trustTunnel['tag'] = tag;
+      return trustTunnel;
+    }
     final outbound = _deepCopy(
       outboundOverride ?? UriParsers.effectiveOutbound(profile),
     );
@@ -1175,7 +1238,7 @@ class SingboxConfigBuilder {
       routeRules.add({'network': 'udp', 'action': 'reject'});
     }
     final dns = <String, dynamic>{
-      'servers': dnsServers(tech),
+      'servers': dnsServers(tech, forceTcp: tcpOnly),
       'final': 'remote',
       'strategy': tech.dnsStrategy.wireValue,
       if (domainHosts.isNotEmpty)
@@ -1238,8 +1301,14 @@ class SingboxConfigBuilder {
     return jsonEncode(config);
   }
 
-  /// Remote (user protocol) + local UDP resolvers.
-  static List<Map<String, dynamic>> dnsServers(TunTechOptions tech) {
+  /// Remote (user protocol) + local resolvers.
+  ///
+  /// [forceTcp] is used by TCP-only sidecars (Mieru/qWDTT): their SOCKS has
+  /// no UDP ASSOCIATE, so a UDP DNS server would blackhole every lookup.
+  static List<Map<String, dynamic>> dnsServers(
+    TunTechOptions tech, {
+    bool forceTcp = false,
+  }) {
     final dnsRemote = tech.dnsRemote.trim().isEmpty
         ? '8.8.8.8'
         : tech.dnsRemote.trim();
@@ -1248,7 +1317,7 @@ class SingboxConfigBuilder {
         : tech.dnsLocal.trim();
     return [
       {
-        'type': tech.dnsRemoteProtocol.singboxType,
+        'type': forceTcp ? 'tcp' : tech.dnsRemoteProtocol.singboxType,
         'tag': 'remote',
         'server': dnsRemote,
       },

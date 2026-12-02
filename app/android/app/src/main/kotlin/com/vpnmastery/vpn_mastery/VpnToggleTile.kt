@@ -45,7 +45,10 @@ class VpnToggleTile : TileService() {
             refresh()
             return
         }
-        val launch = Intent(this, MainActivity::class.java).apply {
+        val launch = Intent().apply {
+            // Same explicit alias as the launcher shortcuts: MainActivity is
+            // exported, so a plain ACTION_CONNECT from any app is refused.
+            setClassName(packageName, "$packageName.TrustedActionActivity")
             action = PendingAppAction.ACTION_CONNECT
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }

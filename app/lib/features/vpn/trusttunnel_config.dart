@@ -91,6 +91,64 @@ class TrustTunnelConfigBuilder {
     return buf.toString();
   }
 
+  /// Flat outbound schema used by sing-box-extended (`type: trusttunnel`).
+  /// The native INI above stays for the desktop sidecar.
+  static Map<String, dynamic> outbound(Profile profile) {
+    final ob = profile.outbound;
+    final hostname = '${ob['hostname'] ?? profile.server}'.trim();
+    final addresses = _stringList(ob['addresses']);
+    if (hostname.isEmpty || addresses.isEmpty) {
+      throw StateError('TrustTunnel profile missing hostname/addresses');
+    }
+    final username = '${ob['username'] ?? ''}';
+    final password = '${ob['password'] ?? ''}';
+    if (username.isEmpty || password.isEmpty) {
+      throw StateError('TrustTunnel profile missing credentials');
+    }
+    final split = _splitAddress(_ensurePort(addresses.first));
+    final sni = '${ob['custom_sni'] ?? ''}'.trim();
+    final tls = <String, dynamic>{
+      'enabled': true,
+      'server_name': sni.isNotEmpty ? sni : hostname,
+    };
+    if (ob['skip_verification'] == true) tls['insecure'] = true;
+    final pem = '${ob['certificate_pem'] ?? ''}'.trim();
+    if (pem.isNotEmpty) tls['certificate'] = [pem];
+    final protocol = '${ob['upstream_protocol'] ?? 'http2'}'.trim().toLowerCase();
+    return {
+      'type': 'trusttunnel',
+      'server': split.$1,
+      'server_port': split.$2,
+      'username': username,
+      'password': password,
+      'tls': tls,
+      if (protocol == 'http3') 'quic': true,
+      // The mobile hev path is TCP-only; keep the outbound honest.
+      'network': ['tcp'],
+    };
+  }
+
+  static (String, int) _splitAddress(String address) {
+    final a = address.trim();
+    if (a.startsWith('[')) {
+      final end = a.indexOf(']');
+      if (end > 0) {
+        final host = a.substring(1, end);
+        final rest = a.substring(end + 1);
+        final port = rest.startsWith(':')
+            ? int.tryParse(rest.substring(1))
+            : null;
+        return (host, port ?? 443);
+      }
+    }
+    final colon = a.lastIndexOf(':');
+    if (colon > 0) {
+      final port = int.tryParse(a.substring(colon + 1));
+      if (port != null) return (a.substring(0, colon), port);
+    }
+    return (a, 443);
+  }
+
   static String redact(String ini) {
     return ini
         .replaceAllMapped(

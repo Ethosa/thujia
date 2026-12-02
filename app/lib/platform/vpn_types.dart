@@ -84,7 +84,7 @@ class AboutInfo {
     protocols:
         'VLESS · VMess · Trojan · SS · SOCKS5 · HTTP CONNECT · HY2 · WG · Naive · AnyTLS · TUIC · AWG · TrustTunnel · olcRTC · Mieru · qWDTT · CSQTT · OpenFlux · MTProto',
     processes:
-        'main · :xray · :awg · :tt · :olcrtc · :mieru · :qwdtt · :csqtt · :openflux · :mihomo · :probe',
+        'main · :xray · :awg · :tt · :olcrtc · :qwdtt · :csqtt · :openflux · :mihomo · :probe',
   );
 
   factory AboutInfo.fromMap(Map<dynamic, dynamic> map) {

@@ -14,6 +14,7 @@ import 'package:vpn_mastery/features/vpn/trusttunnel_config.dart';
 import 'package:vpn_mastery/features/vpn/xray_config.dart';
 import 'package:vpn_mastery/models/profile.dart';
 import 'package:vpn_mastery/services/app_bypass.dart';
+import 'package:vpn_mastery/services/local_proxy_auth.dart';
 import 'package:vpn_mastery/services/tun_tech_options.dart';
 
 void main() {
@@ -324,6 +325,21 @@ proxies:
       tech: const TunTechOptions(trafficTrace: true),
     );
     expect(traced, contains('"_thujia_trace":true'));
+
+    final previousAuth = LocalProxyAuth.current;
+    LocalProxyAuth.current = const LocalProxyAuth(
+      '0123456789abcdef',
+      'fedcba9876543210',
+    );
+    addTearDown(() => LocalProxyAuth.current = previousAuth);
+    final secured = jsonDecode(OlcrtcConfigBuilder.build(p)) as Map;
+    expect(secured['_thujia_socks_auth'], {
+      'username': '0123456789abcdef',
+      'password': 'fedcba9876543210',
+    });
+    final yaml = OlcrtcConfigBuilder.toCliYaml(OlcrtcConfigBuilder.build(p));
+    expect(yaml, contains('user: "0123456789abcdef"'));
+    expect(yaml, contains('pass: "fedcba9876543210"'));
   });
 
   /// Golden: Clash Meta often ships grpc-opts without network=grpc.
@@ -758,6 +774,24 @@ proxies:
     expect(TrustTunnelConfigBuilder.redact(ini), isNot(contains('s3cretPass')));
   });
 
+  test('tt://? TLV v2 deep link is accepted', () {
+    final uri = TrustTunnelDeepLink.encodeShareLink(
+      const TrustTunnelFields(
+        version: 2,
+        hostname: 'v2.example.com',
+        addresses: ['5.6.7.8:443'],
+        username: 'u2',
+        password: 'p2',
+        name: 'TT v2',
+      ),
+    );
+    final p = UriParsers.parseShareLink(uri, id: 'v2');
+    expect(p, isNotNull);
+    expect(p!.protocol, ProxyProtocol.trusttunnel);
+    expect(p.outbound['hostname'], 'v2.example.com');
+    expect(p.name, 'TT v2');
+  });
+
   test('lucx credential-style tt link builds TrustTunnel config', () {
     const link =
         'tt://premium:s3cret@vpn.example.com:443?security=tls'
@@ -825,6 +859,33 @@ proxies:
     expect(probeArgs, containsAllInOrder(['-listen', '127.0.0.1:9100']));
     expect(QwdttConfigBuilder.redact(qJson), isNot(contains('s3cret')));
     expect(QwdttConfigBuilder.redact(qJson), isNot(contains('vkhash1')));
+
+    final previousAuth = LocalProxyAuth.current;
+    LocalProxyAuth.current = const LocalProxyAuth(
+      '0123456789abcdef',
+      'fedcba9876543210',
+    );
+    addTearDown(() => LocalProxyAuth.current = previousAuth);
+    final authJson = jsonDecode(QwdttConfigBuilder.build(p)) as Map;
+    expect(authJson['_thujia_socks_auth'], {
+      'username': '0123456789abcdef',
+      'password': 'fedcba9876543210',
+    });
+    final authArgs = QwdttConfigBuilder.cliArgs(
+      peer: '1.2.3.4:56000',
+      hashes: 'h',
+      password: 'p',
+    );
+    expect(
+      authArgs,
+      containsAllInOrder([
+        '-socks-auth',
+        '-socks-user',
+        '0123456789abcdef',
+        '-socks-pass',
+        'fedcba9876543210',
+      ]),
+    );
   });
 
   test('incomplete csqtt v1 link without hashes is not imported', () {
@@ -998,7 +1059,7 @@ PersistentKeepalive = 25
     expect(((decoded['outbounds'] as List).first as Map)['type'], 'direct');
   });
 
-  test('mierus:// is parsed and routes to the bundled mieru sidecar', () {
+  test('mierus:// is parsed and routes to embedded sing-box on mobile', () {
     const link =
         'mierus://alice:s3cret@nl.example.com?port=20100&protocol=TCP'
         '&mtu=1400&multiplexing=MULTIPLEXING_LOW#NL%20Mieru';
@@ -1010,7 +1071,7 @@ PersistentKeepalive = 25
     expect(p.outbound['password'], 's3cret');
     expect(p.canConnect(), isTrue);
     expect(p.connectBlockKey(), isNull);
-    expect(CoreRouter.resolve(p).core, VpnCoreId.mieru);
+    expect(CoreRouter.resolve(p).core, VpnCoreId.singbox);
     final mieruJson = jsonDecode(MieruConfigBuilder.build(p)) as Map;
     expect(mieruJson['socks5Port'], 10811);
     expect(mieruJson['activeProfile'], 'default');
@@ -1027,6 +1088,28 @@ PersistentKeepalive = 25
     final spacedConfig = jsonDecode(MieruConfigBuilder.build(spaced)) as Map;
     final spacedProfile = (spacedConfig['profiles'] as List).single as Map;
     expect((spacedProfile['user'] as Map)['password'], ' secret ');
+  });
+
+  test('mieru disables RPC and adds loopback SOCKS auth', () {
+    final p = UriParsers.parseShareLink(
+      'mierus://alice:s3cret@nl.example.com?port=20100',
+      id: 'auth',
+    )!;
+    final previous = LocalProxyAuth.current;
+    LocalProxyAuth.current = const LocalProxyAuth(
+      '0123456789abcdef',
+      'fedcba9876543210',
+    );
+    addTearDown(() => LocalProxyAuth.current = previous);
+    final config = jsonDecode(MieruConfigBuilder.build(p)) as Map;
+    expect(config['rpcPort'], 0);
+    final auth = (config['socks5Authentication'] as List).single as Map;
+    expect(auth['user'], '0123456789abcdef');
+    expect(auth['password'], 'fedcba9876543210');
+    expect(
+      MieruConfigBuilder.redact(MieruConfigBuilder.build(p)),
+      isNot(contains('fedcba9876543210')),
+    );
   });
 
   test('tg://proxy and t.me/proxy are ignored (MTProto is not a VPN)', () {
@@ -1067,7 +1150,7 @@ proxies:
     expect(profiles, hasLength(3));
     expect(profiles[0].protocol, ProxyProtocol.mieru);
     expect(profiles[0].canConnect(), isTrue);
-    expect(CoreRouter.resolve(profiles[0]).core, VpnCoreId.mieru);
+    expect(CoreRouter.resolve(profiles[0]).core, VpnCoreId.singbox);
     expect(profiles[1].protocol, ProxyProtocol.panelInbound);
     expect(profiles[1].outbound['panel_protocol'], 'tun');
     expect(profiles[1].canConnect(), isFalse);

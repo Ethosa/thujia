@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -39,7 +40,7 @@ class DesktopTunEngine implements VpnEngine {
   static const _maxLogLines = 4000;
 
   final _statusCtrl = StreamController<String>.broadcast();
-  final _log = <String>[];
+  final _log = ListQueue<String>();
   String _status = 'disconnected';
   Process? _process;
   Process? _sidecar;
@@ -120,11 +121,14 @@ class DesktopTunEngine implements VpnEngine {
   }
 
   void _pushLog(String line) {
+    // Keep one bad line from pinning a multi-megabyte string, and drop the
+    // oldest entry in O(1) instead of shifting the whole 4000-line list on
+    // every trace line.
     final text = line.trimRight();
     if (text.isEmpty) return;
-    _log.add(text);
-    if (_log.length > _maxLogLines) {
-      _log.removeRange(0, _log.length - _maxLogLines);
+    _log.add(text.length > 4000 ? '${text.substring(0, 4000)}…' : text);
+    while (_log.length > _maxLogLines) {
+      _log.removeFirst();
     }
   }
 
@@ -470,7 +474,9 @@ class DesktopTunEngine implements VpnEngine {
     if (Platform.isWindows) return Directory.systemTemp.path;
     final env = Platform.environment;
     final runtime = env['XDG_RUNTIME_DIR'];
-    if (runtime != null && runtime.isNotEmpty && Directory(runtime).existsSync()) {
+    if (runtime != null &&
+        runtime.isNotEmpty &&
+        Directory(runtime).existsSync()) {
       return '$runtime${_sep}thujia';
     }
     final home = env['HOME'];
@@ -483,8 +489,9 @@ class DesktopTunEngine implements VpnEngine {
     _tempConfigDirs.add(dir);
     final file = File('${dir.path}$_sep$name');
     try {
-      await File('${dir.path}${_sep}owner.txt')
-          .writeAsString(Platform.resolvedExecutable);
+      await File(
+        '${dir.path}${_sep}owner.txt',
+      ).writeAsString(Platform.resolvedExecutable);
       await file.writeAsString(body);
       if (!Platform.isWindows) {
         await Process.run('chmod', ['700', dir.path]);
@@ -654,8 +661,9 @@ class DesktopTunEngine implements VpnEngine {
     if (!Platform.isWindows) {
       await Process.run('chmod', ['700', dir.path]);
     }
-    await File('${dir.path}${_sep}owner.txt')
-        .writeAsString(Platform.resolvedExecutable);
+    await File(
+      '${dir.path}${_sep}owner.txt',
+    ).writeAsString(Platform.resolvedExecutable);
     return dir;
   }
 
@@ -844,7 +852,9 @@ class DesktopTunEngine implements VpnEngine {
       waitSocksPort: socks,
       waitTimeout: const Duration(seconds: 30),
     );
-    _pushLog(_stamp('I', 'openflux', 'SOCKS ready; checking encrypted exit path'));
+    _pushLog(
+      _stamp('I', 'openflux', 'SOCKS ready; checking encrypted exit path'),
+    );
     int? verifiedMs;
     for (var attempt = 0; attempt < 2 && verifiedMs == null; attempt++) {
       try {
@@ -857,8 +867,13 @@ class DesktopTunEngine implements VpnEngine {
       } catch (_) {}
     }
     if (verifiedMs == null) {
-      _pushLog(_stamp('E', 'openflux',
-          'SOCKS opened, but HTTPS 204 through the exit failed'));
+      _pushLog(
+        _stamp(
+          'E',
+          'openflux',
+          'SOCKS opened, but HTTPS 204 through the exit failed',
+        ),
+      );
       throw StateError('OpenFlux exit did not pass HTTPS through SOCKS');
     }
     _pushLog(_stamp('I', 'openflux', 'exit verified in $verifiedMs ms'));
@@ -891,7 +906,9 @@ class DesktopTunEngine implements VpnEngine {
   Future<void> _adopt(Process proc) async {
     if (!Platform.isWindows) return;
     if (!await WindowsHost.adoptProcess(proc.pid)) {
-      _pushLog(_stamp('W', 'supervisor', 'job object: pid ${proc.pid} not adopted'));
+      _pushLog(
+        _stamp('W', 'supervisor', 'job object: pid ${proc.pid} not adopted'),
+      );
     }
   }
 

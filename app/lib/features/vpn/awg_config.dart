@@ -75,7 +75,20 @@ class AwgConfigBuilder {
 
   static String prepareNativeConf(String conf) {
     return expandConcatenatedByteJunk(
-      dropOrphanIpv6AllowedIps(ensureInterfaceDns(conf)),
+      normalizeAmneziaJunk(dropOrphanIpv6AllowedIps(ensureInterfaceDns(conf))),
+    );
+  }
+
+  /// Cached lucx AWG links used `+` for spaces in `I1..I5`; normalize at
+  /// connect time too, so an old cached profile does not need a refresh.
+  static String normalizeAmneziaJunk(String conf) {
+    return conf.replaceAllMapped(
+      RegExp(
+        r'^(\s*I[1-5]\s*=\s*)(.+)$',
+        multiLine: true,
+        caseSensitive: false,
+      ),
+      (m) => '${m[1]}${m[2]!.replaceAll('+', ' ')}',
     );
   }
 
@@ -121,9 +134,10 @@ class AwgConfigBuilder {
     TunTechOptions tech = const TunTechOptions(),
   }) {
     final decoded = jsonDecode(connectJson);
-    final conf = decoded is Map
+    final raw = decoded is Map
         ? '${decoded['awg_conf'] ?? connectJson}'
         : connectJson;
+    final conf = prepareNativeConf(raw);
     final iface = _iniSection(conf, 'interface');
     final peer = _iniSection(conf, 'peer');
     final privateKey = iface['privatekey'] ?? '';
@@ -162,6 +176,7 @@ class AwgConfigBuilder {
       preSharedKey: peer['presharedkey'] ?? '',
       persistentKeepalive: keepAlive,
       mtu: int.tryParse(iface['mtu'] ?? ''),
+      amnezia: amneziaOptions(iface),
       tech: tech,
       route: route,
     );
@@ -171,6 +186,15 @@ class AwgConfigBuilder {
   static Map<String, dynamic> wireGuardOutbound(Profile profile) {
     final raw = '${profile.outbound['awg_conf'] ?? ''}'.trim();
     if (!raw.contains('[Interface]')) {
+      // Old cached profiles may already carry the mapped WireGuard outbound;
+      // accept it instead of failing the whole native probe batch.
+      final ob = profile.outbound;
+      final privateKey = '${ob['private_key'] ?? ''}'.trim();
+      final publicKey =
+          '${ob['peer_public_key'] ?? ob['public_key'] ?? ''}'.trim();
+      if (privateKey.isNotEmpty && publicKey.isNotEmpty) {
+        return Map<String, dynamic>.from(ob);
+      }
       throw StateError('AWG profile missing awg_conf');
     }
     final conf = prepareNativeConf(raw);
@@ -196,7 +220,9 @@ class AwgConfigBuilder {
       }
     }
     final keepAlive = int.tryParse(peer['persistentkeepalive'] ?? '');
+    final amnezia = amneziaOptions(iface);
     return {
+      'type': 'wireguard',
       'private_key': privateKey,
       'peer_public_key': publicKey,
       'server': host,
@@ -208,7 +234,53 @@ class AwgConfigBuilder {
         'persistent_keepalive_interval': keepAlive,
       if (int.tryParse(iface['mtu'] ?? '') case final mtu? when mtu > 0)
         'mtu': mtu,
+      if (amnezia.isNotEmpty) 'amnezia': amnezia,
     };
+  }
+
+  /// Map AmneziaWG 2.x/3.x INI junk to the fork's WireGuard endpoint.
+  static Map<String, dynamic> amneziaOptions(Map<String, String> iface) {
+    final out = <String, dynamic>{};
+    for (final key in const ['jc', 'jmin', 'jmax', 's1', 's2', 's3', 's4']) {
+      final value = int.tryParse(iface[key] ?? '');
+      if (value != null) out[key] = value;
+    }
+    for (final key in const ['h1', 'h2', 'h3', 'h4']) {
+      final value = (iface[key] ?? '').trim();
+      if (value.isNotEmpty && value != '0' && value != '0-0') {
+        out[key] = value;
+      }
+    }
+    for (final key in const ['i1', 'i2', 'i3', 'i4', 'i5']) {
+      final value = (iface[key] ?? '').trim();
+      if (value.isNotEmpty) out[key] = value;
+    }
+    final headerKey = (iface['headerprotectionkey'] ?? '').trim();
+    if (headerKey.isNotEmpty) out['header_protection_key'] = headerKey;
+    const ranges = {
+      'contentpaddingaddition': 'content_padding_addition',
+      'rekeyaftertime': 'rekey_after_time',
+      'rekeytimeout': 'rekey_timeout',
+      'rejectaftertime': 'reject_after_time',
+      'keepalivetimeout': 'keepalive_timeout',
+      'maxhandshakeattempts': 'max_handshake_attempts',
+    };
+    for (final entry in ranges.entries) {
+      final value = (iface[entry.key] ?? '').trim();
+      if (value.isNotEmpty && RegExp(r'^\d+(-\d+)?$').hasMatch(value)) {
+        out[entry.value] = value;
+      }
+    }
+    for (final entry in const {
+      'randomtrailers': 'random_trailers',
+      'disablecookies': 'disable_cookies',
+    }.entries) {
+      final value = (iface[entry.key] ?? '').trim().toLowerCase();
+      if (value == 'true' || value == '1' || value == 'yes') {
+        out[entry.value] = true;
+      }
+    }
+    return out;
   }
 
   static bool hasAmneziaJunk(String conf) {

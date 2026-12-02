@@ -146,7 +146,7 @@ object VpnNotifications {
                 setShowBadge(false)
                 setSound(null, null)
                 enableVibration(false)
-                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                lockscreenVisibility = Notification.VISIBILITY_PRIVATE
             },
         )
         nm.createNotificationChannel(
@@ -159,7 +159,7 @@ object VpnNotifications {
                 setShowBadge(true)
                 setSound(null, null)
                 enableVibration(false)
-                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                lockscreenVisibility = Notification.VISIBILITY_PRIVATE
             },
         )
         channelsReady = true
@@ -216,7 +216,8 @@ object VpnNotifications {
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicVersion(context))
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .addAction(
                 android.R.drawable.ic_menu_close_clear_cancel,
@@ -235,6 +236,18 @@ object VpnNotifications {
         }
         return builder.build()
     }
+
+    /** Lock-screen copy: no node name, exit IP or latency. */
+    private fun publicVersion(context: Context): Notification =
+        NotificationCompat.Builder(context, STATUS_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_thujia)
+            .setContentTitle(context.getString(R.string.tile_label))
+            .setContentIntent(launchIntent(context))
+            .setOngoing(true)
+            .setSilent(true)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .build()
 
     fun startForeground(service: Service, id: Int, notification: Notification) {
         try {
@@ -281,7 +294,7 @@ object VpnNotifications {
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_ERROR)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .build()
         NotificationManagerCompat.from(context).notify(ALERT, n)
     }

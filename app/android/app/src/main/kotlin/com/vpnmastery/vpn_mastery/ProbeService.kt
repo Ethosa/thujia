@@ -59,6 +59,8 @@ open class ProbeService : Service(), LibboxPlatformDefaults {
         private const val FAIL = 1
         private const val SPEED_URL = "https://speed.cloudflare.com/__down?bytes=1048576"
         private const val SPEED_MAX_BYTES = 1048576
+        private const val VERIFY_URL = "https://www.gstatic.com/generate_204"
+        private const val VERIFY_FALLBACK_URL = "https://cp.cloudflare.com/generate_204"
 
         @Volatile
         private var setupDone = false
@@ -365,6 +367,18 @@ open class ProbeService : Service(), LibboxPlatformDefaults {
                 DiagLog.w(TAG, "HEAD failed after retry via :$port")
                 return null
             }
+            // A 200/302 from the user's test URL is not proof of a working
+            // node: the same path must also reach a neutral 204 origin.
+            if (!preferHeadForUrl(url)) {
+                // Two attempts, not four: a dead node already burned its
+                // request budget and a full ping must not spend 14 s per row.
+                val verified = httpHead(VERIFY_URL, port)
+                    ?: httpGet(VERIFY_FALLBACK_URL, port)
+                if (verified == null) {
+                    DiagLog.w(TAG, "verify 204 failed via :$port")
+                    return null
+                }
+            }
         }
         var mbps: Double? = null
         if (measureSpeed) {
@@ -619,6 +633,10 @@ open class ProbeService : Service(), LibboxPlatformDefaults {
 
     override fun onDestroy() {
         closeAll()
+        // These pools live in the probe process, but a stopped service must
+        // not pin them for the rest of the process lifetime.
+        runCatching { executor.shutdownNow() }
+        runCatching { httpPool.shutdownNow() }
         super.onDestroy()
     }
 

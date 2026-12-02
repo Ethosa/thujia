@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:vpn_mastery/platform/host.dart';
 import 'package:vpn_mastery/features/subscription/csqtt_uri.dart';
 import 'package:vpn_mastery/features/subscription/openflux_uri.dart';
 import 'package:vpn_mastery/features/subscription/olcrtc_uri.dart';
@@ -22,7 +23,7 @@ enum VpnCoreId {
   /// olcRTC via isolated `:olcrtc` process (gomobile + hev SOCKS).
   olcrtc,
 
-  /// Official mieru client (GPL-3.0) in isolated `:mieru` + hev SOCKS.
+  /// Mieru: embedded `mieru` outbound in sing-box on mobile; desktop sidecar.
   mieru,
 
   /// qWDTT / WDTT client (GPL-3.0) in isolated `:qwdtt` + hev SOCKS.
@@ -70,11 +71,12 @@ extension VpnCoreIdX on VpnCoreId {
     VpnCoreId.singbox => true,
     VpnCoreId.telegram => true,
     VpnCoreId.trusttunnel => !_isApple,
+    // Android Mieru is the embedded sing-box outbound, not a sidecar.
+    VpnCoreId.mieru => isDesktopHost && !_isApple,
     VpnCoreId.xray ||
     VpnCoreId.mihomo ||
     VpnCoreId.amneziaWg ||
     VpnCoreId.olcrtc ||
-    VpnCoreId.mieru ||
     VpnCoreId.qwdtt ||
     VpnCoreId.csqtt ||
     VpnCoreId.openflux => !_isApple,
@@ -143,10 +145,13 @@ class CoreRouter {
     ProxyProtocol.socks5,
     ProxyProtocol.httpProxy,
     ProxyProtocol.wireguard,
+    ProxyProtocol.awg,
     ProxyProtocol.hysteria2,
     ProxyProtocol.naive,
     ProxyProtocol.anytls,
     ProxyProtocol.tuic,
+    ProxyProtocol.mieru,
+    ProxyProtocol.trusttunnel,
   };
 
   /// Protocols that Xray/libXray can connect today.
@@ -173,8 +178,9 @@ class CoreRouter {
 
   /// Auto: Xray+hev for protocols libXray can carry. No silent hop to
   /// sing-box on connect errors — the user picks Xray/sing-box/mihomo.
-  /// sing-box only for Naive/HY2/WG. AWG → `:awg`. TrustTunnel → `:tt`.
-  /// olcRTC → `:olcrtc`. Mieru → `:mieru`. qWDTT → `:qwdtt`. CSQTT → `:csqtt`.
+  /// sing-box for Naive/HY2/WG, and AWG on mobile. Desktop AWG → `:awg`.
+  /// TrustTunnel → `:tt`. olcRTC → `:olcrtc`. Mieru → embedded in sing-box
+  /// (desktop: `:mieru`). qWDTT → `:qwdtt`. CSQTT → `:csqtt`.
   /// OpenFlux → `:openflux`.
   /// MTProto → open Telegram. Panel tun/tunnel stay blocked.
   static VpnCoreId? autoCoreFor(Profile profile) {
@@ -183,10 +189,18 @@ class CoreRouter {
         protocol == ProxyProtocol.unknown) {
       return null;
     }
-    if (protocol == ProxyProtocol.awg) return VpnCoreId.amneziaWg;
-    if (protocol == ProxyProtocol.trusttunnel) return VpnCoreId.trusttunnel;
+    if (protocol == ProxyProtocol.awg) {
+      return isDesktopHost ? VpnCoreId.amneziaWg : VpnCoreId.singbox;
+    }
+    if (protocol == ProxyProtocol.trusttunnel) {
+      return isDesktopHost ? VpnCoreId.trusttunnel : VpnCoreId.singbox;
+    }
     if (protocol == ProxyProtocol.olcrtc) return VpnCoreId.olcrtc;
-    if (protocol == ProxyProtocol.mieru) return VpnCoreId.mieru;
+    // Mieru is embedded in the Thujia sing-box fork on mobile. Desktop keeps
+    // the isolated sidecar until its TUN hairpin path is verified.
+    if (protocol == ProxyProtocol.mieru) {
+      return isDesktopHost ? VpnCoreId.mieru : VpnCoreId.singbox;
+    }
     if (protocol == ProxyProtocol.qwdtt) return VpnCoreId.qwdtt;
     if (protocol == ProxyProtocol.csqtt) return VpnCoreId.csqtt;
     if (protocol == ProxyProtocol.openflux) return VpnCoreId.openflux;
@@ -353,16 +367,22 @@ class CoreRouter {
   /// Engines that are protocol-specific even when the user forced sing-box/Xray/mihomo.
   static CoreResolveResult? _protocolLocked(ProxyProtocol protocol) {
     if (protocol == ProxyProtocol.awg) {
-      return const CoreResolveResult.ok(VpnCoreId.amneziaWg);
+      return CoreResolveResult.ok(
+        isDesktopHost ? VpnCoreId.amneziaWg : VpnCoreId.singbox,
+      );
     }
     if (protocol == ProxyProtocol.trusttunnel) {
-      return const CoreResolveResult.ok(VpnCoreId.trusttunnel);
+      return CoreResolveResult.ok(
+        isDesktopHost ? VpnCoreId.trusttunnel : VpnCoreId.singbox,
+      );
     }
     if (protocol == ProxyProtocol.olcrtc) {
       return const CoreResolveResult.ok(VpnCoreId.olcrtc);
     }
     if (protocol == ProxyProtocol.mieru) {
-      return const CoreResolveResult.ok(VpnCoreId.mieru);
+      return CoreResolveResult.ok(
+        isDesktopHost ? VpnCoreId.mieru : VpnCoreId.singbox,
+      );
     }
     if (protocol == ProxyProtocol.qwdtt) {
       return const CoreResolveResult.ok(VpnCoreId.qwdtt);

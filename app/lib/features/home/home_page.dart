@@ -5,9 +5,11 @@ import 'package:vpn_mastery/features/dashboard/dashboard_page.dart';
 import 'package:vpn_mastery/features/settings/settings_page.dart';
 import 'package:vpn_mastery/features/subscriptions/first_run_import.dart';
 import 'package:vpn_mastery/features/subscriptions/share_subscription_sheet.dart';
+import 'package:vpn_mastery/features/subscriptions/subscription_refresh_sheet.dart';
 import 'package:vpn_mastery/features/subscriptions/subscriptions_page.dart';
 import 'package:vpn_mastery/l10n/app_strings.dart';
 import 'package:vpn_mastery/models/profile.dart';
+import 'package:vpn_mastery/models/proxy_group.dart';
 import 'package:vpn_mastery/models/subscription.dart';
 import 'package:vpn_mastery/platform/host.dart';
 import 'package:vpn_mastery/services/app_state.dart';
@@ -16,6 +18,7 @@ import 'package:vpn_mastery/services/protocol_filter.dart';
 import 'package:vpn_mastery/services/speed_probe.dart';
 import 'package:vpn_mastery/theme/app_theme.dart';
 import 'package:vpn_mastery/theme/status_colors.dart';
+import 'package:vpn_mastery/utils/country_code.dart';
 import 'package:vpn_mastery/utils/display_labels.dart';
 import 'package:vpn_mastery/models/traffic_tick.dart';
 import 'package:vpn_mastery/utils/traffic_format.dart';
@@ -26,7 +29,10 @@ import 'package:vpn_mastery/widgets/country_flag_icon.dart';
 import 'package:vpn_mastery/widgets/empty_state.dart';
 import 'package:vpn_mastery/widgets/expandable_error.dart';
 import 'package:vpn_mastery/widgets/node_actions.dart';
+import 'package:vpn_mastery/widgets/leak_test_sheet.dart';
 import 'package:vpn_mastery/widgets/ping_progress_banner.dart';
+import 'package:vpn_mastery/widgets/priority_sheet.dart';
+import 'package:vpn_mastery/widgets/skeleton.dart';
 import 'package:vpn_mastery/widgets/smart_connect_board.dart';
 import 'package:vpn_mastery/widgets/status_pulse.dart';
 import 'package:vpn_mastery/widgets/traffic_strip.dart';
@@ -53,7 +59,7 @@ class HomePage extends StatelessWidget {
     return Scaffold(
       body: SafeArea(
         child: !state.ready
-            ? const Center(child: CircularProgressIndicator())
+            ? HomeSkeleton(compact: compact)
             : Column(
                 children: [
                   Padding(
@@ -94,6 +100,12 @@ class HomePage extends StatelessWidget {
                                   ? '${state.pingDoneCount}/${state.pingTargetCount}'
                                   : t.pingNow,
                             ),
+                          ),
+                        if (state.vpnStatus == VpnUiStatus.connected)
+                          IconButton(
+                            tooltip: t.checkConnection,
+                            onPressed: () => showLeakTestSheet(context, state),
+                            icon: const Icon(Icons.verified_user_rounded),
                           ),
                         IconButton(
                           tooltip: t.navDashboard,
@@ -270,6 +282,7 @@ class _SubscriptionPager extends StatefulWidget {
 class _SubscriptionPagerState extends State<_SubscriptionPager> {
   late final PageController _controller;
   var _syncing = false;
+  var _syncScheduled = false;
 
   int _index(AppState state) {
     final n = state.subscriptions.length;
@@ -296,7 +309,10 @@ class _SubscriptionPagerState extends State<_SubscriptionPager> {
   }
 
   void _syncToState() {
+    if (_syncScheduled) return;
+    _syncScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      _syncScheduled = false;
       if (!mounted || !_controller.hasClients) return;
       final i = _index(widget.state);
       final now = _controller.page?.round() ?? _controller.initialPage;
@@ -414,6 +430,10 @@ class _HomePaneState extends State<_HomePane> {
     final listRows = _filter(visible);
     final showList =
         !smart || (state.smartConnectShowList && state.profiles.isNotEmpty);
+    final groupEntries =
+        interactive && !smart && showList && !state.gridServerList
+        ? _groupEntries(state, t, theme.colorScheme)
+        : const <_GroupEntry>[];
     final showFilters =
         state.profiles.isNotEmpty || state.availableCountries.isNotEmpty;
     final profile = interactive
@@ -453,12 +473,21 @@ class _HomePaneState extends State<_HomePane> {
             shareTooltip: t.shareSubscription,
             onOpen: () => onOpen(const SubscriptionsPage()),
             onShare: () => showShareSubscriptionSheet(context, subscription),
-            onRefresh: !interactive || state.busy
+            refreshing: state.isRefreshingSubscription(subscription.id),
+            onRefresh: !interactive || state.isRefreshingSubscription(subscription.id)
                 ? null
                 : () async {
                     try {
-                      await state.refreshActiveSubscription();
-                      onSnack(t.serversCount(state.profiles.length));
+                      final plan = await state.refreshActiveSubscription();
+                      if (plan != null && context.mounted) {
+                        await showSubscriptionRefreshSheet(
+                          context,
+                          state,
+                          plan,
+                        );
+                      } else if (context.mounted) {
+                        onSnack(t.serversCount(state.profiles.length));
+                      }
                     } catch (e) {
                       onSnack(errorMessage(e, t));
                     }
@@ -502,7 +531,9 @@ class _HomePaneState extends State<_HomePane> {
                 connecting,
               ),
               ping: profile == null ? null : state.displayPing(profile.id),
-              showPing: profile != null && state.displayPing(profile.id) != null,
+              showPing:
+                  profile != null && state.displayPing(profile.id) != null,
+              pingIsTcp: profile != null && state.isTcpDisplayPing(profile.id),
               reconnecting: state.reconnecting,
               busy: connecting,
               connected: connected,
@@ -560,14 +591,21 @@ class _HomePaneState extends State<_HomePane> {
                   : Row(
                       children: [
                         if (!smart && showFilters && compact) ...[
-                          FilledButton.tonalIcon(
-                            onPressed: interactive ? onOpenFilters : null,
-                            icon: const Icon(Icons.tune_rounded, size: 18),
-                            label: Text(_filtersButtonLabel(state, t)),
-                            style: FilledButton.styleFrom(
-                              visualDensity: VisualDensity.compact,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 220),
+                            child: FilledButton.tonalIcon(
+                              onPressed: interactive ? onOpenFilters : null,
+                              icon: const Icon(Icons.tune_rounded, size: 18),
+                              label: Text(
+                                _filtersButtonLabel(state, t),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              style: FilledButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                ),
                               ),
                             ),
                           ),
@@ -618,6 +656,11 @@ class _HomePaneState extends State<_HomePane> {
                     ),
             ),
           ),
+        if (showList && !smart && interactive && state.gridServerList)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+            child: _GroupRows(state: state, t: t, onSnack: onSnack, limit: 4),
+          ),
         if (showList)
           Expanded(
             child: source.isEmpty
@@ -630,7 +673,7 @@ class _HomePaneState extends State<_HomePane> {
                       label: Text(t.addSubscription),
                     ),
                   )
-                : listRows.isEmpty
+                : listRows.isEmpty && groupEntries.isEmpty
                 ? AppEmptyState(
                     icon: Icons.filter_alt_off_rounded,
                     message: t.noMatchingServers,
@@ -652,7 +695,9 @@ class _HomePaneState extends State<_HomePane> {
                             t: t,
                           )
                         : ClipRRect(
-                            borderRadius: BorderRadius.circular(AppTheme.radius),
+                            borderRadius: BorderRadius.circular(
+                              AppTheme.radius,
+                            ),
                             child: ColoredBox(
                               color: theme.colorScheme.surfaceContainerHigh,
                               child: ListView.separated(
@@ -660,7 +705,8 @@ class _HomePaneState extends State<_HomePane> {
                                 addAutomaticKeepAlives: false,
                                 scrollCacheExtent:
                                     const ScrollCacheExtent.pixels(280),
-                                itemCount: listRows.length,
+                                itemCount:
+                                    listRows.length + groupEntries.length,
                                 separatorBuilder: (_, _) => Divider(
                                   height: 1,
                                   indent: 16,
@@ -670,7 +716,34 @@ class _HomePaneState extends State<_HomePane> {
                                   ),
                                 ),
                                 itemBuilder: (_, i) {
-                                  final p = listRows[i];
+                                  if (i < groupEntries.length) {
+                                    final entry = groupEntries[i];
+                                    return Padding(
+                                      padding: const EdgeInsets.fromLTRB(
+                                        8,
+                                        6,
+                                        8,
+                                        6,
+                                      ),
+                                      child: _GroupTile(
+                                        icon: entry.icon,
+                                        color: entry.color,
+                                        title: entry.title,
+                                        subtitle: entry.subtitle,
+                                        ping: entry.ping,
+                                        selected: entry.selected,
+                                        chevron: entry.chevron,
+                                        onTap: () => _activateGroupEntry(
+                                          context,
+                                          state,
+                                          t,
+                                          entry,
+                                          onSnack,
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                  final p = listRows[i - groupEntries.length];
                                   return _NodeRow(
                                     key: ValueKey(p.id),
                                     profile: p,
@@ -680,9 +753,15 @@ class _HomePaneState extends State<_HomePane> {
                                     ping: state.displayPing(p.id),
                                     pingStale: state.isPingStale(p.id),
                                     priorityScore: state.smartShowPriority
-                                        ? state.smartPriorityOf(p)?.total
+                                        ? state
+                                              .smartPriorityOf(
+                                                p,
+                                                forDisplay: true,
+                                              )
+                                              ?.total
                                         : null,
-                                    pingIsTcp: false,
+                                    priorityEligible: state.smartEligible(p),
+                                    pingIsTcp: state.isTcpDisplayPing(p.id),
                                     speedMbps: state.showServerSpeedColumn
                                         ? state.speeds[p.id]
                                         : null,
@@ -712,6 +791,13 @@ class _HomePaneState extends State<_HomePane> {
                                     onLongPress: !interactive
                                         ? null
                                         : () => showNodeActions(
+                                            context,
+                                            state: state,
+                                            profile: p,
+                                          ),
+                                    onPriorityTap: !interactive
+                                        ? null
+                                        : () => showPrioritySheet(
                                             context,
                                             state: state,
                                             profile: p,
@@ -1002,6 +1088,7 @@ class _SubBar extends StatelessWidget {
     this.shareTooltip,
     this.compact = false,
     this.detail,
+    this.refreshing = false,
   });
 
   final String caption;
@@ -1013,6 +1100,7 @@ class _SubBar extends StatelessWidget {
   final String? refreshTooltip;
   final String? shareTooltip;
   final bool compact;
+  final bool refreshing;
 
   @override
   Widget build(BuildContext context) {
@@ -1072,7 +1160,13 @@ class _SubBar extends StatelessWidget {
                 tooltip: refreshTooltip,
                 visualDensity: compact ? VisualDensity.compact : null,
                 onPressed: onRefresh == null ? null : () => onRefresh!(),
-                icon: const Icon(Icons.refresh_rounded, size: 20),
+                icon: refreshing
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.refresh_rounded, size: 20),
               ),
               Icon(
                 Icons.chevron_right_rounded,
@@ -1095,6 +1189,7 @@ class _Hero extends StatelessWidget {
     required this.error,
     required this.ping,
     required this.showPing,
+    this.pingIsTcp = false,
     required this.busy,
     required this.connected,
     required this.canConnect,
@@ -1112,6 +1207,7 @@ class _Hero extends StatelessWidget {
   final String? error;
   final int? ping;
   final bool showPing;
+  final bool pingIsTcp;
   final bool reconnecting;
   final bool busy;
   final bool connected;
@@ -1148,8 +1244,9 @@ class _Hero extends StatelessWidget {
       VpnUiStatus.connected => color.withValues(alpha: 0.055),
       VpnUiStatus.connecting => color.withValues(alpha: 0.05),
       VpnUiStatus.error => scheme.error.withValues(alpha: 0.06),
-      VpnUiStatus.disconnected =>
-        scheme.surfaceContainerHigh.withValues(alpha: 0.6),
+      VpnUiStatus.disconnected => scheme.surfaceContainerHigh.withValues(
+        alpha: 0.6,
+      ),
     };
     final border = switch (status) {
       VpnUiStatus.disconnected => theme.chrome.boxBorder(borderColor, width: 1),
@@ -1225,7 +1322,7 @@ class _Hero extends StatelessWidget {
                               ),
                               if (showPing && ping != null)
                                 Text(
-                                  t.ms(ping!),
+                                  '${t.ms(ping!)}${pingIsTcp ? ' · TCP' : ''}',
                                   style: AppType.mono(
                                     size: 11.5,
                                     weight: FontWeight.w600,
@@ -1354,15 +1451,38 @@ class _Hero extends StatelessWidget {
                 if (!checking && (ip == null || ip.isEmpty)) {
                   return const SizedBox.shrink();
                 }
+                final country = app.exitCountryCode;
+                final countryName = country != null && country.isNotEmpty
+                    ? CountryCode.localizedName(
+                        country,
+                        russian: t.isRu,
+                      )
+                    : null;
                 return Padding(
                   padding: const EdgeInsets.only(top: 4),
-                  child: Text(
-                    checking ? t.exitIpChecking : '${t.exitIp} $ip',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
+                  child: Row(
+                    children: [
+                      if (!checking &&
+                          country != null &&
+                          country.isNotEmpty) ...[
+                        CountryFlagIcon(iso: country, size: 14, radius: 3),
+                        const SizedBox(width: 6),
+                      ],
+                      Expanded(
+                        child: Text(
+                          checking
+                              ? t.exitIpChecking
+                              : countryName == null
+                                  ? '${t.exitIp} $ip'
+                                  : '$countryName · ${t.exitIp} $ip',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 );
               },
@@ -1411,10 +1531,12 @@ class _NodeRow extends StatelessWidget {
     required this.selected,
     required this.ping,
     this.priorityScore,
+    this.priorityEligible = true,
     required this.timeout,
     this.pingIsTcp = false,
     this.onTap,
     this.onLongPress,
+    this.onPriorityTap,
     this.speedMbps,
     this.showSpeed = false,
     this.pingPending = false,
@@ -1435,6 +1557,7 @@ class _NodeRow extends StatelessWidget {
   final bool selected;
   final int? ping;
   final int? priorityScore;
+  final bool priorityEligible;
   final bool pingIsTcp;
   final double? speedMbps;
   final bool showSpeed;
@@ -1445,6 +1568,7 @@ class _NodeRow extends StatelessWidget {
   final String timeout;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
+  final VoidCallback? onPriorityTap;
   final bool compact;
   final bool simple;
   final bool russian;
@@ -1467,8 +1591,8 @@ class _NodeRow extends StatelessWidget {
     final pingText = ping != null
         ? '$ping ${russian ? 'мс' : 'ms'}'
         : pingStale
-            ? (russian ? 'Устар.' : 'Stale')
-            : timeout;
+        ? (russian ? 'Устар.' : 'Stale')
+        : timeout;
     // One dense row, table-like: the badge column carries what used to be two
     // stacked chip rows, so a phone screen fits ~40% more nodes.
     final badge = simple ? null : '${profile.protocol.label}·$transport';
@@ -1528,8 +1652,7 @@ class _NodeRow extends StatelessWidget {
                       ),
                       if (badge != null || statusLabel != null)
                         const SizedBox(width: 6),
-                      if (badge != null)
-                        _MonoTag(label: badge, muted: blocked),
+                      if (badge != null) _MonoTag(label: badge, muted: blocked),
                       if (statusLabel != null) ...[
                         const SizedBox(width: 4),
                         Tooltip(
@@ -1542,15 +1665,47 @@ class _NodeRow extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
                 if (priorityScore != null)
-                  SizedBox(
-                    width: 30,
-                    child: Text(
-                      'P$priorityScore',
-                      textAlign: TextAlign.right,
-                      style: AppType.mono(
-                        size: 10,
-                        weight: FontWeight.w700,
-                        color: scheme.tertiary,
+                  Tooltip(
+                    message: priorityEligible
+                        ? (russian
+                              ? 'Баллы: $priorityScore из 21'
+                              : 'Points: $priorityScore of 21')
+                        : (russian
+                              ? 'Баллы: $priorityScore из 21 · не участвует '
+                                    'в автовыборе'
+                              : 'Points: $priorityScore of 21 · excluded '
+                                    'from auto selection'),
+                    child: InkResponse(
+                      onTap: onPriorityTap,
+                      radius: 16,
+                      child: SizedBox(
+                        width: 40,
+                        height: 30,
+                        child: Center(
+                          child: Text.rich(
+                            TextSpan(
+                              text: '$priorityScore',
+                              style: AppType.mono(
+                                size: 10,
+                                weight: FontWeight.w700,
+                                color: priorityEligible
+                                    ? scheme.tertiary
+                                    : scheme.onSurfaceVariant,
+                              ),
+                              children: [
+                                TextSpan(
+                                  text: '/21',
+                                  style: AppType.mono(
+                                    size: 8,
+                                    weight: FontWeight.w600,
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            textAlign: TextAlign.right,
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -1648,15 +1803,17 @@ class _NodeGrid extends StatelessWidget {
           selected: interactive && p.id == state.selectedProfileId,
           ping: ping,
           priorityScore: state.smartShowPriority
-              ? state.smartPriorityOf(p)?.total
+              ? state.smartPriorityOf(p, forDisplay: true)?.total
               : null,
+          priorityEligible: state.smartEligible(p),
           pingPending: state.pingPendingIds.contains(p.id),
           pingLabel: ping != null
               ? t.ms(ping)
               : state.isPingStale(p.id)
-                  ? (t.isRu ? 'Устар.' : 'Stale')
-                  : t.timeout,
+              ? (t.isRu ? 'Устар.' : 'Stale')
+              : t.timeout,
           unnamedServer: t.unnamedServer,
+          russian: t.isRu,
           blocked: !state.canConnectProfile(p),
           favorite: state.isFavorite(p.id),
           outlined: state.showOutlines,
@@ -1669,6 +1826,9 @@ class _NodeGrid extends StatelessWidget {
           onLongPress: !interactive
               ? null
               : () => showNodeActions(context, state: state, profile: p),
+          onPriorityTap: !interactive
+              ? null
+              : () => showPrioritySheet(context, state: state, profile: p),
         );
       },
     );
@@ -1682,28 +1842,34 @@ class _NodeGridCard extends StatelessWidget {
     required this.selected,
     required this.ping,
     this.priorityScore,
+    this.priorityEligible = true,
     required this.pingLabel,
     this.pingPending = false,
     required this.unnamedServer,
+    this.russian = true,
     this.blocked = false,
     this.favorite = false,
     this.outlined = false,
     this.onTap,
     this.onLongPress,
+    this.onPriorityTap,
   });
 
   final Profile profile;
   final bool selected;
   final int? ping;
   final int? priorityScore;
+  final bool priorityEligible;
   final String pingLabel;
   final bool pingPending;
   final String unnamedServer;
+  final bool russian;
   final bool blocked;
   final bool favorite;
   final bool outlined;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
+  final VoidCallback? onPriorityTap;
 
   @override
   Widget build(BuildContext context) {
@@ -1775,12 +1941,29 @@ class _NodeGridCard extends StatelessWidget {
                         color: scheme.primary,
                       ),
                     if (priorityScore != null)
-                      Text(
-                        'P$priorityScore',
-                        style: AppType.mono(
-                          size: 9.5,
-                          weight: FontWeight.w700,
-                          color: scheme.tertiary,
+                      Tooltip(
+                        message: priorityEligible
+                            ? (russian
+                                  ? 'Баллы: $priorityScore из 21'
+                                  : 'Points: $priorityScore of 21')
+                            : (russian
+                                  ? 'Баллы: $priorityScore из 21 · '
+                                        'не участвует в автовыборе'
+                                  : 'Points: $priorityScore of 21 · '
+                                        'excluded from auto selection'),
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: onPriorityTap,
+                          child: Text(
+                            '$priorityScore',
+                            style: AppType.mono(
+                              size: 9.5,
+                              weight: FontWeight.w700,
+                              color: priorityEligible
+                                  ? scheme.tertiary
+                                  : scheme.onSurfaceVariant,
+                            ),
+                          ),
                         ),
                       ),
                   ],
@@ -1914,8 +2097,8 @@ class _MonoTag extends StatelessWidget {
     final fg = warn
         ? scheme.error
         : muted
-            ? scheme.onSurfaceVariant
-            : scheme.primary;
+        ? scheme.onSurfaceVariant
+        : scheme.primary;
     return Container(
       constraints: const BoxConstraints(maxWidth: 132),
       padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
@@ -1939,3 +2122,361 @@ class _MonoTag extends StatelessWidget {
   }
 }
 
+class _GroupEntry {
+  const _GroupEntry({
+    this.group,
+    this.virtualMode,
+    required this.title,
+    required this.subtitle,
+    required this.icon,
+    required this.color,
+    required this.ping,
+    required this.selected,
+    this.chevron = false,
+  });
+
+  final ProxyGroup? group;
+  final ConnectionGroupMode? virtualMode;
+  final String title;
+  final String subtitle;
+  final IconData icon;
+  final Color color;
+  final int? ping;
+  final bool selected;
+  final bool chevron;
+}
+
+List<_GroupEntry> _groupEntries(
+  AppState state,
+  AppStrings t,
+  ColorScheme scheme,
+) {
+  final out = <_GroupEntry>[];
+  final groups = state.activeProxyGroups;
+  for (final group in groups) {
+    final count = state.proxyGroupMembers(group, autoOnly: false).length;
+    out.add(
+      _GroupEntry(
+        group: group,
+        title: group.name,
+        subtitle:
+            '${_groupTypeLabel(t, group.type)} · ${t.groupMembers(count)}',
+        icon: _groupTypeIcon(group.type),
+        color: _groupTypeColor(scheme, group.type),
+        ping: state.proxyGroupPing(group),
+        selected:
+            state.activeGroupSubId == state.activeSubscriptionId &&
+            state.activeProxyGroup?.name == group.name,
+        chevron: group.type == ProxyGroupType.select,
+      ),
+    );
+  }
+  final hasAuto = groups.any((g) => g.type == ProxyGroupType.urlTest);
+  final hasBalance = groups.any((g) => g.type == ProxyGroupType.loadBalance);
+  if (!hasAuto) {
+    out.add(
+      _GroupEntry(
+        virtualMode: ConnectionGroupMode.lowest,
+        title: t.groupLowest,
+        subtitle: t.groupLowestHint,
+        icon: Icons.bolt_rounded,
+        color: scheme.statusConnected,
+        ping: state.bestGroupPing,
+        selected: state.connectionGroup == ConnectionGroupMode.lowest,
+      ),
+    );
+  }
+  if (!hasBalance) {
+    out.add(
+      _GroupEntry(
+        virtualMode: ConnectionGroupMode.balance,
+        title: t.groupBalance,
+        subtitle: t.groupBalanceHint,
+        icon: Icons.balance_rounded,
+        color: scheme.primary,
+        ping: state.balanceGroupPing,
+        selected: state.connectionGroup == ConnectionGroupMode.balance,
+      ),
+    );
+  }
+  return out;
+}
+
+String _groupTypeLabel(AppStrings t, ProxyGroupType type) => switch (type) {
+  ProxyGroupType.select => t.groupTypeSelect,
+  ProxyGroupType.urlTest => t.groupTypeAuto,
+  ProxyGroupType.fallback => t.groupTypeFallback,
+  ProxyGroupType.loadBalance => t.groupTypeBalance,
+  ProxyGroupType.unknown => '',
+};
+
+IconData _groupTypeIcon(ProxyGroupType type) => switch (type) {
+  ProxyGroupType.select => Icons.list_alt_rounded,
+  ProxyGroupType.urlTest => Icons.bolt_rounded,
+  ProxyGroupType.fallback => Icons.swap_horiz_rounded,
+  ProxyGroupType.loadBalance => Icons.balance_rounded,
+  ProxyGroupType.unknown => Icons.account_tree_rounded,
+};
+
+Color _groupTypeColor(ColorScheme scheme, ProxyGroupType type) =>
+    switch (type) {
+      ProxyGroupType.select => scheme.secondary,
+      ProxyGroupType.urlTest => scheme.statusConnected,
+      ProxyGroupType.fallback => scheme.tertiary,
+      ProxyGroupType.loadBalance => scheme.primary,
+      ProxyGroupType.unknown => scheme.onSurfaceVariant,
+    };
+
+Future<void> _activateGroupEntry(
+  BuildContext context,
+  AppState state,
+  AppStrings t,
+  _GroupEntry entry,
+  void Function(String msg) onSnack,
+) async {
+  if (entry.group == null) {
+    await state.setConnectionGroupMode(entry.virtualMode!);
+    if (state.lastError == t.groupNeedsPing) onSnack(t.groupNeedsPing);
+    return;
+  }
+  final group = entry.group!;
+  if (group.type == ProxyGroupType.select) {
+    await _showGroupMembers(context, state, t, group, onSnack);
+    return;
+  }
+  await state.setActiveProxyGroup(group);
+  if (state.lastError == t.groupEmpty) onSnack(t.groupEmpty);
+}
+
+class _GroupRows extends StatelessWidget {
+  const _GroupRows({
+    required this.state,
+    required this.t,
+    required this.onSnack,
+    this.limit,
+  });
+
+  final AppState state;
+  final AppStrings t;
+  final void Function(String msg) onSnack;
+  final int? limit;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final entries = _groupEntries(state, t, scheme);
+    final shown = limit == null ? entries : entries.take(limit!).toList();
+    return Column(
+      children: [
+        for (var i = 0; i < shown.length; i++) ...[
+          if (i > 0) const SizedBox(height: 4),
+          _GroupTile(
+            icon: shown[i].icon,
+            color: shown[i].color,
+            title: shown[i].title,
+            subtitle: shown[i].subtitle,
+            ping: shown[i].ping,
+            selected: shown[i].selected,
+            chevron: shown[i].chevron,
+            onTap: () =>
+                _activateGroupEntry(context, state, t, shown[i], onSnack),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+Future<void> _showGroupMembers(
+  BuildContext context,
+  AppState state,
+  AppStrings t,
+  ProxyGroup group,
+  void Function(String msg) onSnack,
+) async {
+  final members = state.proxyGroupMembers(group, autoOnly: false);
+  if (members.isEmpty) {
+    onSnack(t.groupEmpty);
+    return;
+  }
+  final chosen = await showModalBottomSheet<String>(
+    context: context,
+    showDragHandle: true,
+    isScrollControlled: true,
+    builder: (ctx) {
+      final scheme = Theme.of(ctx).colorScheme;
+      return SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(ctx).height * 0.7,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                child: Text(
+                  '${t.groupSelectMember}: ${group.name}',
+                  style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              Flexible(
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: members.length,
+                  itemBuilder: (_, i) {
+                    final p = members[i];
+                    final ping = state.displayPing(p.id);
+                    final selected =
+                        (state.activeProxyGroup?.name == group.name &&
+                            state.selectedProfileId == p.id) ||
+                        (state.activeProxyGroup?.name != group.name &&
+                            group.selected == p.name);
+                    return ListTile(
+                      leading: CountryFlagIcon(
+                        iso: p.countryCode,
+                        size: 28,
+                        radius: 7,
+                      ),
+                      title: Text(
+                        p.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      subtitle: Text(
+                        '${p.protocol.label} · ${p.transportLabel}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (ping != null)
+                            Text(
+                              '$ping ms',
+                              style: AppType.mono(
+                                size: 11,
+                                weight: FontWeight.w600,
+                                color: scheme.pingColor(ping),
+                              ),
+                            ),
+                          if (selected) ...[
+                            const SizedBox(width: 8),
+                            Icon(
+                              Icons.check_rounded,
+                              size: 18,
+                              color: scheme.primary,
+                            ),
+                          ],
+                        ],
+                      ),
+                      onTap: () => Navigator.pop(ctx, p.name),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+  if (chosen == null) return;
+  await state.setActiveProxyGroup(group, memberName: chosen);
+  if (state.lastError == t.groupEmpty) onSnack(t.groupEmpty);
+}
+
+class _GroupTile extends StatelessWidget {
+  const _GroupTile({
+    required this.icon,
+    required this.color,
+    required this.title,
+    required this.subtitle,
+    required this.ping,
+    required this.selected,
+    required this.onTap,
+    this.chevron = false,
+  });
+
+  final IconData icon;
+  final Color color;
+  final String title;
+  final String subtitle;
+  final int? ping;
+  final bool selected;
+  final VoidCallback onTap;
+  final bool chevron;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      color: selected
+          ? color.withValues(alpha: 0.12)
+          : scheme.surfaceContainerHigh,
+      borderRadius: BorderRadius.circular(9),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(9),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            children: [
+              Icon(icon, size: 20, color: color),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (ping != null) ...[
+                const SizedBox(width: 8),
+                Text(
+                  '$ping ms',
+                  style: AppType.mono(
+                    size: 11,
+                    weight: FontWeight.w600,
+                    color: scheme.pingColor(ping!),
+                  ),
+                ),
+              ],
+              if (selected) ...[
+                const SizedBox(width: 8),
+                Icon(Icons.check_rounded, size: 18, color: color),
+              ],
+              if (chevron) ...[
+                const SizedBox(width: 2),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  size: 18,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

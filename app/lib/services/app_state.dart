@@ -27,6 +27,7 @@ import 'package:vpn_mastery/features/vpn/trusttunnel_config.dart';
 import 'package:vpn_mastery/features/vpn/xray_config.dart';
 import 'package:vpn_mastery/l10n/app_strings.dart';
 import 'package:vpn_mastery/models/profile.dart';
+import 'package:vpn_mastery/models/proxy_group.dart';
 import 'package:vpn_mastery/models/session_record.dart';
 import 'package:vpn_mastery/models/subscription.dart';
 import 'package:vpn_mastery/models/traffic_tick.dart';
@@ -34,16 +35,19 @@ import 'package:vpn_mastery/platform/host.dart';
 import 'package:vpn_mastery/platform/android_intents.dart';
 import 'package:vpn_mastery/platform/libbox_bridge.dart';
 import 'package:vpn_mastery/platform/network_identity.dart';
+import 'package:vpn_mastery/platform/secure_prefs.dart';
 import 'package:vpn_mastery/platform/windows_host.dart';
 import 'package:vpn_mastery/services/adblock_catalog.dart';
 import 'package:vpn_mastery/services/app_bypass.dart';
 import 'package:vpn_mastery/services/connect_policy.dart';
 import 'package:vpn_mastery/services/geo_route.dart';
+import 'package:vpn_mastery/services/leak_test.dart';
 import 'package:vpn_mastery/services/geodata_catalog.dart';
 import 'package:vpn_mastery/services/connect_narration.dart';
 import 'package:vpn_mastery/services/connect_trace.dart';
 import 'package:vpn_mastery/services/ping_service.dart';
 import 'package:vpn_mastery/services/protocol_filter.dart';
+import 'package:vpn_mastery/services/proxy_groups.dart';
 import 'package:vpn_mastery/services/reconnect_policy.dart';
 import 'package:vpn_mastery/services/russian_service_routes.dart';
 import 'package:vpn_mastery/services/smart_connect/smart_connect.dart';
@@ -61,6 +65,9 @@ import 'package:vpn_mastery/widgets/desktop_metrics.dart';
 import 'package:vpn_mastery/widgets/ui_feedback.dart';
 
 enum VpnUiStatus { disconnected, connecting, connected, error }
+
+/// Virtual server rows above the list.
+enum ConnectionGroupMode { single, lowest, balance }
 
 /// How much the app writes to the shared diagnostics journal.
 enum DiagLogLevel {
@@ -80,8 +87,34 @@ enum DiagLogLevel {
 
 enum SubRefreshInterval { off, every1h, every6h, every12h, every24h }
 
-extension SubRefreshIntervalX on SubRefreshInterval {
-  String get prefsValue => name;
+/// Prepared subscription refresh: staged until the user confirms it in the
+/// bottom sheet (or auto-confirm is enabled).
+class SubscriptionRefreshPlan {
+  const SubscriptionRefreshPlan({
+    required this.subscriptionId,
+    required this.subscriptionName,
+    required this.incoming,
+    required this.groups,
+    required this.fetched,
+    required this.added,
+    required this.removed,
+    required this.live,
+  });
+
+  final String subscriptionId;
+  final String subscriptionName;
+  final List<Profile> incoming;
+  final List<ProxyGroup> groups;
+  final SubscriptionFetchResult fetched;
+  final List<Profile> added;
+  final List<Profile> removed;
+  final Profile? live;
+
+  int get unchanged => incoming.length - added.length;
+  bool get hasRemovals => removed.isNotEmpty;
+}
+
+extension SubRefreshIntervalX on SubRefreshInterval {  String get prefsValue => name;
 
   Duration get duration => switch (this) {
     SubRefreshInterval.off => Duration.zero,
@@ -164,13 +197,28 @@ class AppState extends ChangeNotifier {
   List<Subscription> subscriptions = [];
   String? activeSubscriptionId;
   String? selectedProfileId;
+  ConnectionGroupMode connectionGroup = ConnectionGroupMode.single;
+  var _balanceCursor = 0;
+  var _groupSelectGen = 0;
+
+  /// Real panel group selected on the home list. Takes precedence over the
+  /// virtual Lowest/Balance rows while set.
+  String? activeGroupSubId;
+  String? activeGroupName;
+  final Map<String, int> _groupCursors = {};
+
+  /// Nodes that passed ping but just failed a real connect/verify. Groups
+  /// skip them briefly instead of retrying the same broken path.
+  final Map<String, DateTime> _connectFailedAt = {};
   VpnUiStatus vpnStatus = VpnUiStatus.disconnected;
   String? lastError;
   bool busy = false;
   bool pinging = false;
 
   /// Profile ids still waiting for a ping result in the current batch.
-  Set<String> pingPendingIds = const {};
+  /// Mutable on purpose: every ping result used to copy the whole set to drop
+  /// one id, which is O(n) allocations per result. Readers only ever look at it.
+  final Set<String> pingPendingIds = <String>{};
 
   /// Targets in the current ping run (0 when idle).
   int pingTargetCount = 0;
@@ -190,6 +238,7 @@ class AppState extends ChangeNotifier {
   bool smartConnect = false;
   SmartCountryMode? smartCountryMode;
   Set<String> smartCountries = {};
+
   /// Profile IDs are retained across subscription refreshes.
   Set<String> smartBlockedProfileIds = {};
   String? smartFavoriteCountry;
@@ -281,10 +330,14 @@ class AppState extends ChangeNotifier {
 
   SubRefreshInterval subRefreshInterval = SubRefreshInterval.off;
 
+  /// Apply a subscription refresh without the diff confirmation sheet.
+  bool subRefreshAutoConfirm = false;
+
   /// Pinned node ids (always first in the list).
   Set<String> favoriteIds = {};
 
   String? exitIp;
+  String? exitCountryCode;
   var exitIpChecking = false;
 
   /// Hide IPs / domains in server and subscription lists.
@@ -361,6 +414,7 @@ class AppState extends ChangeNotifier {
   int _trafficRxPrev = 0;
   int _trafficTxPrev = 0;
   DateTime? _trafficStamp;
+  var _trafficPollBusy = false;
 
   List<SessionRecord> sessionHistory = const [];
 
@@ -429,10 +483,11 @@ class AppState extends ChangeNotifier {
 
   int get pingAliveCount {
     if (pingTargetIds.isEmpty) return 0;
+    final source = pingViaTcp ? tcpPings : pings;
     var n = 0;
     for (final id in pingTargetIds) {
       if (pingPendingIds.contains(id)) continue;
-      if (pings[id] != null) n++;
+      if (source[id] != null) n++;
     }
     return n;
   }
@@ -462,6 +517,7 @@ class AppState extends ChangeNotifier {
     pingTargetIds = const {};
     pingStartedAt = null;
     pingPhase = PingProgressPhase.idle;
+    pingViaTcp = false;
   }
 
   String get trafficLine => TrafficFormat.line(
@@ -498,19 +554,26 @@ class AppState extends ChangeNotifier {
   Completer<bool>? _tunUpCompleter;
   Map<String, SmartConnectWinner> _smartWinners = {};
   Map<String, List<ReserveNode>> _smartReserve = {};
-  List<ReserveNode> get smartReserveEntries => reserveEntries(
-      _smartReserve[_activeSmartNetworkKey] ?? const [],
-      [for (final sub in subscriptions)
-        for (final profile in sub.profiles)
-          if (_eligibleForAutoVpn(profile) &&
-              smartCandidateAllowed(profile, smartCountryMode, smartCountries,
-                  smartBlockedProfileIds))
-            profile], DateTime.now());
-  List<ReserveNode> get smartReserve => smartReserveEntries
-      .where((node) => node.failure == null).toList();
+  List<ReserveNode> get smartReserveEntries =>
+      reserveEntries(_smartReserve[_activeSmartNetworkKey] ?? const [], [
+        for (final sub in subscriptions)
+          for (final profile in sub.profiles)
+            if (_eligibleForAutoVpn(profile) &&
+                smartCandidateAllowed(
+                  profile,
+                  smartCountryMode,
+                  smartCountries,
+                  smartBlockedProfileIds,
+                ))
+              profile,
+      ], DateTime.now());
+  List<ReserveNode> get smartReserve =>
+      smartReserveEntries.where((node) => node.failure == null).toList();
 
   Future<void> removeSmartReserve(String profileId) async {
-    _smartReserve[_activeSmartNetworkKey]?.removeWhere((n) => n.profileId == profileId);
+    _smartReserve[_activeSmartNetworkKey]?.removeWhere(
+      (n) => n.profileId == profileId,
+    );
     notifyListeners();
     _saveSoon();
   }
@@ -523,8 +586,9 @@ class AppState extends ChangeNotifier {
 
   Future<void> recheckSmartReserve() async {
     for (final node in List<ReserveNode>.from(smartReserveEntries)) {
-      final profile = [for (final sub in subscriptions) ...sub.profiles]
-          .where((p) => p.id == node.profileId).firstOrNull;
+      final profile = [
+        for (final sub in subscriptions) ...sub.profiles,
+      ].where((p) => p.id == node.profileId).firstOrNull;
       if (profile == null) continue;
       final result = await _measureSmartPaths([profile]);
       final sample = result[profile.id];
@@ -532,14 +596,18 @@ class AppState extends ChangeNotifier {
       if (list == null) continue;
       final index = list.indexWhere((n) => n.profileId == profile.id);
       if (index < 0) continue;
-      list[index] = ReserveNode(profileId: node.profileId,
-        fingerprint: node.fingerprint, verifiedAt: node.verifiedAt,
+      list[index] = ReserveNode(
+        profileId: node.profileId,
+        fingerprint: node.fingerprint,
+        verifiedAt: node.verifiedAt,
         latencyMs: sample?.throughMs ?? sample?.meanMs ?? node.latencyMs,
-        failure: sample?.alive == true ? node.failure : 'Probe failed');
+        failure: sample?.alive == true ? node.failure : 'Probe failed',
+      );
     }
     notifyListeners();
     _saveSoon();
   }
+
   String _activeSmartNetworkKey = smartNetworkKey();
   final _networkProbe = NetworkProbe();
   AppBypassMode bypassMode = AppBypassMode.off;
@@ -552,12 +620,18 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     _saveSoon();
   }
+
   String geoRouteId = GeoRouteSet.offId;
   List<GeoRouteSet> geoRouteSets = GeoRouteCatalog.merge(const []);
   bool geodataImporting = false;
 
   /// Domain adblock (default on).
   bool adblockEnabled = true;
+
+  /// Ask the native TUN builder to block traffic if the tunnel drops.
+  /// Android always-on + "Block connections without VPN" remains the
+  /// system-level lockdown; this flag covers the in-app reconnect window.
+  bool killSwitch = false;
   String? countryFilter;
   ProtocolFilterMode protocolFilterMode = ProtocolFilterMode.any;
   Set<ProxyProtocol> protocolSelection = {};
@@ -594,10 +668,19 @@ class AppState extends ChangeNotifier {
   final Map<String, int?> pings = {};
   final Map<String, DateTime> pingMeasuredAt = {};
   final Map<String, int?> tcpPings = {};
+  final Map<String, DateTime> tcpPingMeasuredAt = {};
+
+  /// True while the current batch pings TCP ports directly, not through the
+  /// tunnel. Auto-ping uses this while the VPN is already connected.
+  bool pingViaTcp = false;
 
   /// Mbit/s from through-probe download (same inbound as ping).
   final Map<String, double?> speeds = {};
   bool measuringSpeed = false;
+
+  /// True only when the current batch actually measures download speed.
+  /// Auto-ping never does: 100+ nodes × 1 MB every 30 s is 100+ MB per run.
+  var _batchMeasuresSpeed = false;
 
   StreamSubscription<String>? _statusSub;
   Timer? _connectivityTimer;
@@ -641,6 +724,11 @@ class AppState extends ChangeNotifier {
   void _invalidatePingViews() {
     _visibleCache = null;
   }
+
+  /// Test hook: force the next [visibleProfiles] read to rebuild, so a
+  /// benchmark can measure one ping tick without a live ping run.
+  @visibleForTesting
+  void invalidateViewsForTest() => _invalidatePingViews();
 
   Subscription? get activeSubscription {
     for (final s in subscriptions) {
@@ -908,6 +996,7 @@ class AppState extends ChangeNotifier {
     subRefreshInterval = SubRefreshIntervalX.fromPrefs(
       prefs.getString('subRefreshInterval'),
     );
+    subRefreshAutoConfirm = prefs.getBool('subRefreshAutoConfirm') ?? false;
     favoriteIds = {...?prefs.getStringList('favoriteIds')};
     smartStrictVerify = prefs.getBool('smartStrictVerify') ?? true;
     _smartWinners = decodeSmartWinners(
@@ -1008,6 +1097,7 @@ class AppState extends ChangeNotifier {
     geoRouteId =
         GeoRouteCatalog.find(geoRouteSets, savedGeo)?.id ?? GeoRouteSet.offId;
     adblockEnabled = prefs.getBool('adblockEnabled') ?? true;
+    killSwitch = prefs.getBool('killSwitch') ?? false;
     final cf = prefs.getString('countryFilter');
     countryFilter = (cf == null || cf.isEmpty) ? null : cf;
     final protoSnap = ProtocolFilterPrefs.load(
@@ -1024,18 +1114,36 @@ class AppState extends ChangeNotifier {
     vpnPermissionExplained = prefs.getBool('vpnPermissionExplained') ?? false;
     activeSubscriptionId = prefs.getString('activeSubscriptionId');
     selectedProfileId = prefs.getString('selectedProfileId');
+    activeGroupSubId = prefs.getString('activeGroupSubId');
+    activeGroupName = prefs.getString('activeGroupName');
     sessionHistory = decodeSessionHistoryJson(
       prefs.getString('sessionHistoryJson'),
     );
 
-    final raw = prefs.getString('subscriptionsJson');
-    if (raw != null && raw.isNotEmpty) {
+    final plainSubs = prefs.getString('subscriptionsJson');
+    final secureSubs = await SecurePrefs.get('subscriptions');
+    Future<bool> tryParseSubscriptions(String? value) async {
+      if (value == null || value.isEmpty) return false;
       try {
-        subscriptions = raw.length > 32 * 1024
-            ? await compute(decodeSubscriptionsJson, raw)
-            : decodeSubscriptionsJson(raw);
+        subscriptions = value.length > 32 * 1024
+            ? await compute(decodeSubscriptionsJson, value)
+            : decodeSubscriptionsJson(value);
+        return true;
       } catch (_) {
         subscriptions = [];
+        return false;
+      }
+    }
+
+    final parsedSecure = await tryParseSubscriptions(secureSubs);
+    var parsedSubs = parsedSecure;
+    // A corrupt/unavailable Keystore entry must not hide a valid legacy blob.
+    if (!parsedSubs) parsedSubs = await tryParseSubscriptions(plainSubs);
+    if (parsedSubs) {
+      final encoded = parsedSecure ? secureSubs : plainSubs;
+      if (plainSubs != null && plainSubs.isNotEmpty) {
+        final migrated = await SecurePrefs.set('subscriptions', encoded);
+        if (migrated) await prefs.remove('subscriptionsJson');
       }
     }
     _invalidateProfileViews();
@@ -1056,6 +1164,20 @@ class AppState extends ChangeNotifier {
       ..clear()
       ..addAll(decodePingMbpsCache(prefs.getString('pingMbpsJson')));
     _prunePingCache();
+    // Builds before the strict 204 verification could persist TCP-only
+    // latencies that looked alive. Drop that cache once so every green ping
+    // after this upgrade is backed by a real through-probe.
+    if (!(prefs.getBool('pingVerifiedV2') ?? false)) {
+      pings.clear();
+      pingMeasuredAt.clear();
+      speeds.clear();
+      tcpPings.clear();
+      tcpPingMeasuredAt.clear();
+      await prefs.setBool('pingVerifiedV2', true);
+      await prefs.remove('pingMsJson');
+      await prefs.remove('pingMeasuredAtJson');
+      await prefs.remove('pingMbpsJson');
+    }
 
     await _migrateLegacy(prefs);
 
@@ -1066,6 +1188,7 @@ class AppState extends ChangeNotifier {
       activeSubscriptionId = subscriptions.first.id;
     }
     _fixSelection();
+    _validateActiveGroup();
     _capturePrefSnap();
 
     // Idempotent: a second load() must not stack a second status listener.
@@ -1166,6 +1289,7 @@ class AppState extends ChangeNotifier {
     pings.removeWhere((k, _) => !ids.contains(k));
     pingMeasuredAt.removeWhere((k, _) => !ids.contains(k));
     tcpPings.removeWhere((k, _) => !ids.contains(k));
+    tcpPingMeasuredAt.removeWhere((k, _) => !ids.contains(k));
     _recentThroughPings.removeWhere((k, _) => !ids.contains(k));
     speeds.removeWhere((k, _) => !ids.contains(k));
   }
@@ -1211,7 +1335,17 @@ class AppState extends ChangeNotifier {
       ..clear()
       ..addAll({
         'smartConnect': smartConnect,
+        'smartCountryMode': smartCountryMode?.name,
+        'smartCountries': smartCountries.toList(),
         'smartBlockedProfileIds': smartBlockedProfileIds.toList(),
+        'smartFavoriteCountry': smartFavoriteCountry,
+        'smartPreferredProtocol': smartPreferredProtocol?.name,
+        'smartAnalyzeApps': smartAnalyzeApps,
+        'smartSwitchForActivity': smartSwitchForActivity,
+        'smartShowPriority': smartShowPriority,
+        'smartStats': jsonEncode(_smartStats),
+        'smartAppStats': jsonEncode(_smartAppStats),
+        'lastSmartApp': _lastSmartApp,
         'smartConnectOnLaunch': smartConnectOnLaunch,
         'launchConnectPolicy': launchConnectPolicy.prefsValue,
         'homeWifiSsids': List<String>.from(homeWifiSsids),
@@ -1223,9 +1357,12 @@ class AppState extends ChangeNotifier {
         'smartPreferWinner': smartPreferWinner,
         'simpleSettings': simpleSettings,
         'subRefreshInterval': subRefreshInterval.prefsValue,
+        'subRefreshAutoConfirm': subRefreshAutoConfirm,
         'favoriteIds': List<String>.from(favoriteIds),
         'smartStrictVerify': smartStrictVerify,
         'smartConnectWinnerJson': encodeSmartWinners(_smartWinners),
+        'smartReserveJson': encodeReserve(_smartReserve),
+        'smartCooldowns': _smartCooldowns.encode(),
         'autoPing': autoPing,
         'autoPingInterval': autoPingInterval.prefsValue,
         'measureServerSpeed': measureServerSpeed,
@@ -1280,9 +1417,11 @@ class AppState extends ChangeNotifier {
         'bypassMode': bypassMode.prefsValue,
         'bypassPackages': List<String>.from(bypassPackages),
         'bypassHosts': List<String>.from(bypassHosts),
+        'russianServicesDirect': russianServicesDirect,
         'geoRoutePreset': geoRouteId,
         'geoRouteSetsJson': GeoRouteCatalog.encodePrefs(geoRouteSets),
         'adblockEnabled': adblockEnabled,
+        'killSwitch': killSwitch,
         'countryFilter': countryFilter,
         'protocolFilterMode': protocolFilterMode.prefsValue,
         'protocolSelection': _protocolSelectionNames,
@@ -1290,6 +1429,8 @@ class AppState extends ChangeNotifier {
         'countryLabelMode': countryLabelMode.prefsValue,
         'activeSubscriptionId': activeSubscriptionId,
         'selectedProfileId': selectedProfileId,
+        'activeGroupSubId': activeGroupSubId,
+        'activeGroupName': activeGroupName,
         'sessionHistoryJson': encodeSessionHistoryJson(sessionHistory),
       });
     _subsDirty = false;
@@ -1392,6 +1533,11 @@ class AppState extends ChangeNotifier {
     await _putPref(prefs, 'smartPreferWinner', smartPreferWinner);
     await _putPref(prefs, 'simpleSettings', simpleSettings);
     await _putPref(prefs, 'subRefreshInterval', subRefreshInterval.prefsValue);
+    await _putPref(
+      prefs,
+      'subRefreshAutoConfirm',
+      subRefreshAutoConfirm,
+    );
     await _putPref(prefs, 'favoriteIds', favoriteIds.toList()..sort());
     await _putPref(prefs, 'smartStrictVerify', smartStrictVerify);
     await _putPref(
@@ -1451,10 +1597,14 @@ class AppState extends ChangeNotifier {
     await _putPref(prefs, 'pingTestUrl', pingTestUrl);
     await _putPref(prefs, 'pingTestUrlCustom', pingTestUrlCustom);
     await _putPref(prefs, 'pingMsJson', encodePingMsCache(pings));
-    await _putPref(prefs, 'pingMeasuredAtJson', jsonEncode({
-      for (final e in pingMeasuredAt.entries)
-        e.key: e.value.toIso8601String(),
-    }));
+    await _putPref(
+      prefs,
+      'pingMeasuredAtJson',
+      jsonEncode({
+        for (final e in pingMeasuredAt.entries)
+          e.key: e.value.toIso8601String(),
+      }),
+    );
     await _putPref(prefs, 'pingMbpsJson', encodePingMbpsCache(speeds));
     await _putPref(prefs, 'bypassMode', bypassMode.prefsValue);
     await _putPref(prefs, 'bypassPackages', bypassPackages);
@@ -1467,6 +1617,7 @@ class AppState extends ChangeNotifier {
       GeoRouteCatalog.encodePrefs(geoRouteSets),
     );
     await _putPref(prefs, 'adblockEnabled', adblockEnabled);
+    await _putPref(prefs, 'killSwitch', killSwitch);
     await _putPref(prefs, 'countryFilter', countryFilter);
     await _putPref(prefs, 'protocolFilterMode', protocolFilterMode.prefsValue);
     await _putPref(prefs, 'protocolSelection', _protocolSelectionNames);
@@ -1479,14 +1630,28 @@ class AppState extends ChangeNotifier {
     await _putPref(prefs, 'latencyFilter', latencyFilter.prefsValue);
     await _putPref(prefs, 'countryLabelMode', countryLabelMode.prefsValue);
     if (_subsDirty) {
-      await prefs.setString(
-        'subscriptionsJson',
-        jsonEncode(subscriptions.map((e) => e.toJson()).toList()),
-      );
+      final encoded = jsonEncode(subscriptions.map((e) => e.toJson()).toList());
+      // Keep node passwords/UUIDs encrypted at rest on Android. Desktop
+      // keeps the old prefs path because the Keystore channel is Android-only.
+      final secure = await SecurePrefs.set('subscriptions', encoded);
+      if (secure) {
+        if (prefs.containsKey('subscriptionsJson')) {
+          await prefs.remove('subscriptionsJson');
+        }
+        _prefSnap.remove('subscriptionsJson');
+      } else {
+        // Drop a stale encrypted copy. Otherwise the next launch would
+        // prefer it over this newer plaintext after a Keystore failure.
+        await SecurePrefs.set('subscriptions', null);
+        await prefs.setString('subscriptionsJson', encoded);
+        _prefSnap['subscriptionsJson'] = encoded;
+      }
       _subsDirty = false;
     }
     await _putPref(prefs, 'activeSubscriptionId', activeSubscriptionId);
     await _putPref(prefs, 'selectedProfileId', selectedProfileId);
+    await _putPref(prefs, 'activeGroupSubId', activeGroupSubId);
+    await _putPref(prefs, 'activeGroupName', activeGroupName);
     await _putPref(
       prefs,
       'sessionHistoryJson',
@@ -1546,6 +1711,10 @@ class AppState extends ChangeNotifier {
       _stopTrafficPoll();
       lastError = msg;
       connectTrace = connectTrace?.failActive(line: lastError);
+      final failedId = selectedProfileId;
+      if (_wantTunnel && failedId != null) {
+        _connectFailedAt[failedId] = DateTime.now();
+      }
       if (_wantTunnel && isRecoverableTunnelError(raw)) {
         vpnStatus = VpnUiStatus.connecting;
         _stopTunnelHealth();
@@ -1596,6 +1765,8 @@ class AppState extends ChangeNotifier {
           _suppressStaleCoreError = false;
           vpnStatus = VpnUiStatus.connected;
           lastError = null;
+          final connectedId = selectedProfileId;
+          if (connectedId != null) _connectFailedAt.remove(connectedId);
           _connectedAt = DateTime.now();
           _armReconnectStableReset();
           _startTrafficPoll();
@@ -1777,9 +1948,16 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> _pollTraffic() async {
-    if (vpnStatus != VpnUiStatus.connected) return;
+    if (_trafficPollBusy || vpnStatus != VpnUiStatus.connected) return;
+    // A slow/hung platform channel must not add one more pending call every
+    // second: that used to grow the Dart heap until the process died.
+    _trafficPollBusy = true;
     try {
-      final snap = await _bridge.trafficSnapshot();
+      final snap = await _bridge.trafficSnapshot().timeout(
+        const Duration(seconds: 3),
+      );
+      // Disconnect may have completed while the platform channel was busy.
+      if (vpnStatus != VpnUiStatus.connected || !_wantTunnel) return;
       final now = DateTime.now();
       final prev = _trafficStamp;
       final dt = prev == null
@@ -1817,11 +1995,15 @@ class AppState extends ChangeNotifier {
     } catch (e) {
       // Never let a poll throw into the timer, but leave a trace: a silently
       // dead traffic poll looks exactly like a frozen dashboard.
-      unawaited(_bridge.appendDiagLog(
-        tag: 'traffic',
-        level: 'W',
-        message: 'poll failed: $e',
-      ));
+      unawaited(
+        _bridge.appendDiagLog(
+          tag: 'traffic',
+          level: 'W',
+          message: 'poll failed: $e',
+        ),
+      );
+    } finally {
+      _trafficPollBusy = false;
     }
   }
 
@@ -1843,16 +2025,24 @@ class AppState extends ChangeNotifier {
     final current = selectedProfile;
     if (current == null) return;
     final alternatives = profiles
-        .where((p) =>
-            p.id != current.id &&
-            _eligibleForAutoVpn(p) &&
-            smartCandidateAllowed(p, smartCountryMode, smartCountries,
-                smartBlockedProfileIds))
+        .where(
+          (p) =>
+              p.id != current.id &&
+              _eligibleForAutoVpn(p) &&
+              smartCandidateAllowed(
+                p,
+                smartCountryMode,
+                smartCountries,
+                smartBlockedProfileIds,
+              ),
+        )
         .take(5)
         .toList();
     if (alternatives.isEmpty) return;
     _lastSmartComparisonProbe = now;
-    unawaited(pingServers(candidates: [current, ...alternatives], forSmart: true));
+    unawaited(
+      pingServers(candidates: [current, ...alternatives], forSmart: true),
+    );
   }
 
   void _maybeSwitchForActivity(DateTime now, int bytesPerSecond) {
@@ -1872,8 +2062,12 @@ class AppState extends ChangeNotifier {
           (p) =>
               p.id != current.id &&
               _eligibleForAutoVpn(p) &&
-              smartCandidateAllowed(p, smartCountryMode, smartCountries,
-                  smartBlockedProfileIds),
+              smartCandidateAllowed(
+                p,
+                smartCountryMode,
+                smartCountries,
+                smartBlockedProfileIds,
+              ),
         )
         .toList();
     if (_freshSmartPing(current.id, now) == null) return;
@@ -1900,11 +2094,30 @@ class AppState extends ChangeNotifier {
 
   void _onNetworkChanged() {
     if (!_wantTunnel) return;
-    if (_smartRetrying || _smartVerifyPending || _autoCoreFallbackBusy) {
+    // A new link can make a previously failed node usable again.
+    _connectFailedAt.clear();
+    // A live Smart Connect run is pinned to the old path. Cancel that
+    // generation and restart on the new link instead of ignoring the switch.
+    if (_smartRetrying) {
+      _smartGen++;
+      _smartRetrying = false;
+      _smartVerifyPending = false;
+      _autoCoreFallbackBusy = false;
+      _reconnectAttempts = 0;
+      _scheduleUnexpectedReconnect(reason: 'network changed during smart');
       return;
     }
+    if (_smartVerifyPending || _autoCoreFallbackBusy) return;
     // TUN bring-up on Android fires network-changed — must not reconnect.
     if (vpnStatus == VpnUiStatus.connecting) {
+      // Airplane mode / dead zone left a pending "wait for link" retry.
+      // New link is up: do not wait out the old backoff.
+      if (_reconnectTimer != null || lastError == t.smartConnectOffline) {
+        _reconnectTimer?.cancel();
+        _reconnectTimer = null;
+        _reconnectAttempts = 0;
+        _scheduleUnexpectedReconnect(reason: 'network restored');
+      }
       return;
     }
     // After establish() null / mid-flap error, retry once the link is back.
@@ -2102,6 +2315,7 @@ class AppState extends ChangeNotifier {
           _holdAutoSelect = false;
           await _runSmartConnect();
         } else {
+          _advanceGroupForRetry();
           await connect(keepConnectingUi: true);
         }
       } catch (_) {
@@ -2308,8 +2522,13 @@ class AppState extends ChangeNotifier {
     if (profile == null) return;
     final title = DisplayLabels.node(profile, unnamed: t.unnamedServer);
     final core = activeCore;
-    final pingMs = vpnStatus == VpnUiStatus.connected
+    final livePing = vpnStatus == VpnUiStatus.connected
         ? displayPing(profile.id)
+        : null;
+    // A direct TCP probe is not a tunnel check; do not advertise it as the
+    // connected tunnel's latency. The list and points card mark it as TCP.
+    final pingMs = livePing != null && !isTcpDisplayPing(profile.id)
+        ? livePing
         : null;
     final connectedAtMs = vpnStatus == VpnUiStatus.connected
         ? _connectedAt?.millisecondsSinceEpoch
@@ -2322,8 +2541,7 @@ class AppState extends ChangeNotifier {
     }
     // Everything except the byte counter: when this is unchanged the update
     // is a pure traffic refresh and can wait for the throttle window.
-    final sig =
-        '$title|$status|${core?.wireName}|$pingMs|$connectedAtMs';
+    final sig = '$title|$status|${core?.wireName}|$pingMs|$connectedAtMs';
     final now = DateTime.now();
     if (!force &&
         sig == _notifStateSig &&
@@ -2442,10 +2660,15 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     _saveSoon();
     final active = selectedProfile;
-    if (smartConnect && vpnStatus == VpnUiStatus.connected &&
+    if (smartConnect &&
+        vpnStatus == VpnUiStatus.connected &&
         active != null &&
-        !smartCandidateAllowed(active, smartCountryMode, smartCountries,
-            smartBlockedProfileIds)) {
+        !smartCandidateAllowed(
+          active,
+          smartCountryMode,
+          smartCountries,
+          smartBlockedProfileIds,
+        )) {
       _scheduleUnexpectedReconnect(reason: 'smart policy changed');
     }
   }
@@ -2467,7 +2690,9 @@ class AppState extends ChangeNotifier {
     _invalidateProfileViews();
     notifyListeners();
     _saveSoon();
-    if (blocked && smartConnect && vpnStatus == VpnUiStatus.connected &&
+    if (blocked &&
+        smartConnect &&
+        vpnStatus == VpnUiStatus.connected &&
         selectedProfileId == profile.id) {
       _scheduleUnexpectedReconnect(reason: 'smart policy changed');
     }
@@ -2500,14 +2725,27 @@ class AppState extends ChangeNotifier {
     _saveSoon();
   }
 
-  SmartPriority? smartPriorityOf(Profile profile) {
-    if (smartCountryMode == null ||
-        isSmartBlocked(profile) ||
-        !smartCandidateAllowed(profile, smartCountryMode, smartCountries,
-            smartBlockedProfileIds)) {
-      return null;
-    }
+  /// Whether Smart Connect may pick this node automatically.
+  bool smartEligible(Profile profile) {
+    final mode = smartCountryMode;
+    if (mode == null) return false;
+    return !isSmartBlocked(profile) &&
+        smartCandidateAllowed(
+          profile,
+          mode,
+          smartCountries,
+          smartBlockedProfileIds,
+        );
+  }
+
+  /// Priority score for the row/sheet. [forDisplay] also scores nodes that
+  /// are excluded from auto selection, so their points do not silently
+  /// disappear when a country rule or a manual block hides them.
+  SmartPriority? smartPriorityOf(Profile profile, {bool forDisplay = false}) {
+    if (smartCountryMode == null) return null;
+    if (!forDisplay && !smartEligible(profile)) return null;
     final ping = displayPing(profile.id);
+    final history = smartHistoryOf(profile.id);
     return smartPriorityFor(
       profile: profile,
       sample: ping != null && ping > 0
@@ -2517,8 +2755,23 @@ class AppState extends ChangeNotifier {
       selectedCountries: smartCountries,
       favoriteCountry: smartFavoriteCountry,
       preferredProtocol: smartPreferredProtocol,
-      successes: (_smartStats[profile.id]?['success'] ?? 0).toInt(),
-      failures: (_smartStats[profile.id]?['failure'] ?? 0).toInt(),
+      successes: history.successes,
+      failures: history.failures,
+    );
+  }
+
+  /// Decayed success/failure counters for the points sheet.
+  ({int successes, int failures}) smartHistoryOf(String id, {DateTime? now}) {
+    final row = _smartStats[id];
+    if (row == null) return (successes: 0, failures: 0);
+    final stamp = row['ts']?.toInt();
+    return decaySmartHistory(
+      successes: row['success'] ?? 0,
+      failures: row['failure'] ?? 0,
+      updatedAt: stamp == null || stamp <= 0
+          ? null
+          : DateTime.fromMillisecondsSinceEpoch(stamp),
+      now: now,
     );
   }
 
@@ -2550,9 +2803,18 @@ class AppState extends ChangeNotifier {
   }
 
   void _recordSmartResult(Profile profile, {required bool success}) {
+    final now = DateTime.now();
+    final history = smartHistoryOf(profile.id, now: now);
     final row = _smartStats.putIfAbsent(profile.id, () => {});
-    final key = success ? 'success' : 'failure';
-    row[key] = ((row[key] ?? 0) + 1).clamp(0, 100);
+    // Persist the decayed counters, not lifetime totals: otherwise old
+    // results would revive on the next connect after months of silence.
+    row['success'] = success
+        ? (history.successes + 1).clamp(0, 100)
+        : history.successes;
+    row['failure'] = success
+        ? history.failures
+        : (history.failures + 1).clamp(0, 100);
+    row['ts'] = now.millisecondsSinceEpoch;
     final network = _activeSmartNetworkKey;
     final failureKey = '$network|${profile.id}';
     if (success) {
@@ -2660,6 +2922,13 @@ class AppState extends ChangeNotifier {
     if (v != SubRefreshInterval.off) unawaited(_maybeRefreshSubscriptions());
   }
 
+  Future<void> setSubRefreshAutoConfirm(bool v) async {
+    if (subRefreshAutoConfirm == v) return;
+    subRefreshAutoConfirm = v;
+    notifyListeners();
+    await _save();
+  }
+
   void _syncSubRefreshTimer() {
     _subRefreshTimer?.cancel();
     // Always ticking: with the setting off, subscriptions still follow the
@@ -2683,13 +2952,15 @@ class AppState extends ChangeNotifier {
         continue;
       }
       try {
-        await refreshSubscription(s.id);
+        await refreshSubscription(s.id, confirm: false);
       } catch (e) {
-        unawaited(_bridge.appendDiagLog(
-          tag: 'subs',
-          level: 'W',
-          message: 'auto refresh failed: $e',
-        ));
+        unawaited(
+          _bridge.appendDiagLog(
+            tag: 'subs',
+            level: 'W',
+            message: 'auto refresh failed: $e',
+          ),
+        );
       }
     }
   }
@@ -2709,12 +2980,48 @@ class AppState extends ChangeNotifier {
 
   Future<void> _refreshExitIp() async {
     if (vpnStatus != VpnUiStatus.connected) return;
+    final profileId = selectedProfileId;
     exitIpChecking = true;
+    // Drop the previous exit before the first request. A slow/failed probe on
+    // a freshly switched node used to leave the old country + IP on screen.
+    exitIp = null;
+    exitCountryCode = null;
     notifyListeners();
+    String? ip;
+    String? country;
     try {
-      final ip = await fetchPublicIp(socksPort: _appBypassSocksPort());
-      if (vpnStatus != VpnUiStatus.connected) return;
+      // The first TLS handshake after a switch can lose DNS/DHCP settling;
+      // two quick retries beat a blank card until the next reconnect.
+      for (var attempt = 0; attempt < 3; attempt++) {
+        if (vpnStatus != VpnUiStatus.connected ||
+            selectedProfileId != profileId) {
+          return;
+        }
+        final info = await fetchExitInfo(socksPort: _appBypassSocksPort());
+        if (info != null) {
+          if (info.ip.isNotEmpty) ip = info.ip;
+          if (info.countryCode?.isNotEmpty == true) {
+            country = info.countryCode;
+          }
+        }
+        // The trace endpoint can fail while the plain-IP fallback succeeds;
+        // retry so the card still gets its flag/name.
+        if (ip != null &&
+            ip.isNotEmpty &&
+            country != null &&
+            country.isNotEmpty) {
+          break;
+        }
+        if (attempt < 2) {
+          await Future<void>.delayed(const Duration(seconds: 2));
+        }
+      }
+      if (vpnStatus != VpnUiStatus.connected ||
+          selectedProfileId != profileId) {
+        return;
+      }
       exitIp = ip;
+      exitCountryCode = country;
     } finally {
       exitIpChecking = false;
       notifyListeners();
@@ -2741,6 +3048,7 @@ class AppState extends ChangeNotifier {
         'corePreference': corePreference.prefsValue,
         'favoriteIds': favoriteIds.toList(),
         'subRefreshInterval': subRefreshInterval.prefsValue,
+        'subRefreshAutoConfirm': subRefreshAutoConfirm,
         'russianServicesDirect': russianServicesDirect,
       },
     });
@@ -2816,11 +3124,13 @@ class AppState extends ChangeNotifier {
           .where((mode) => mode.name == map['smartCountryMode'])
           .firstOrNull;
       if (map['smartCountries'] is List) {
-        smartCountries = {for (final value in map['smartCountries'] as List) '$value'};
+        smartCountries = {
+          for (final value in map['smartCountries'] as List) '$value',
+        };
       }
       if (map['smartBlockedProfileIds'] is List) {
         smartBlockedProfileIds = {
-          for (final value in map['smartBlockedProfileIds'] as List) '$value'
+          for (final value in map['smartBlockedProfileIds'] as List) '$value',
         };
       }
       if (map['smartSwitchForActivity'] is bool) {
@@ -2851,6 +3161,9 @@ class AppState extends ChangeNotifier {
           map['subRefreshInterval'] as String,
         );
         _syncSubRefreshTimer();
+      }
+      if (map['subRefreshAutoConfirm'] is bool) {
+        subRefreshAutoConfirm = map['subRefreshAutoConfirm'] as bool;
       }
     }
     pings.clear();
@@ -2889,7 +3202,73 @@ class AppState extends ChangeNotifier {
     _syncAutoPingTimer();
     notifyListeners();
     _saveSoon();
-    if (v) unawaited(pingServers());
+    if (v) {
+      if (vpnStatus == VpnUiStatus.connected &&
+          pingMethod == PingMethod.through) {
+        _pingStaleBatchTcp();
+      } else {
+        _pingStaleBatch();
+      }
+    }
+  }
+
+  /// Background auto-ping is a rolling refresh, not a full-list burst. A
+  /// 133-node run took minutes and starved the UI; 24 high-value rows per
+  /// tick keep the list useful without turning the phone into a heater.
+  static const _kAutoPingBatch = 24;
+
+  List<Profile> _staleProfiles({required bool considerTcp}) {
+    final now = DateTime.now();
+    final stale = <Profile>[];
+    for (final p in profiles) {
+      if (pingIsFresh(pingMeasuredAt[p.id], now, displayedPingMaxAge)) {
+        continue;
+      }
+      if (considerTcp &&
+          pingIsFresh(tcpPingMeasuredAt[p.id], now, displayedPingMaxAge)) {
+        continue;
+      }
+      stale.add(p);
+    }
+    int rank(Profile p) {
+      var score = 0;
+      if (p.id == selectedProfileId) score -= 100;
+      if (favoriteIds.contains(p.id)) score -= 50;
+      if (pings[p.id] != null || tcpPings[p.id] != null) score -= 20;
+      return score;
+    }
+
+    stale.sort((a, b) {
+      final byRank = rank(a).compareTo(rank(b));
+      return byRank != 0 ? byRank : a.name.compareTo(b.name);
+    });
+    return stale;
+  }
+
+  void _pingStaleBatch() {
+    if (profiles.isEmpty || pinging || measuringSpeed) return;
+    final stale = _staleProfiles(considerTcp: false);
+    if (stale.isEmpty) return;
+    unawaited(
+      pingServers(
+        candidates: stale.take(_kAutoPingBatch).toList(growable: false),
+      ),
+    );
+  }
+
+  /// Through-probing needs to stop the live route, so while connected use a
+  /// direct TCP probe instead. It is labelled as TCP in the list; it never
+  /// replaces a through result, so Smart Connect cannot mistake it for one.
+  void _pingStaleBatchTcp() {
+    if (profiles.isEmpty || pinging || measuringSpeed) return;
+    final stale = _staleProfiles(considerTcp: true);
+    if (stale.isEmpty) return;
+    unawaited(
+      pingServers(
+        candidates: stale.take(_kAutoPingBatch).toList(growable: false),
+        tcpOnly: true,
+      ),
+    );
   }
 
   Future<void> setAutoPingInterval(AutoPingInterval v) async {
@@ -2917,12 +3296,16 @@ class AppState extends ChangeNotifier {
     if (!autoPing || !_appForeground) return;
     _autoPingTimer = Timer.periodic(autoPingInterval.duration, (_) {
       if (!autoPing || pinging || measuringSpeed) return;
-      if (vpnStatus == VpnUiStatus.connecting ||
-          vpnStatus == VpnUiStatus.connected) {
-        return;
+      if (vpnStatus == VpnUiStatus.connecting || profiles.isEmpty) return;
+      // A connected through-probe would stop the live route. Use direct TCP
+      // for the rolling refresh instead; disconnected runs still use the
+      // real through-probe.
+      if (vpnStatus == VpnUiStatus.connected &&
+          pingMethod == PingMethod.through) {
+        _pingStaleBatchTcp();
+      } else {
+        _pingStaleBatch();
       }
-      if (profiles.isEmpty) return;
-      unawaited(pingServers());
     });
   }
 
@@ -2935,7 +3318,9 @@ class AppState extends ChangeNotifier {
         pingMethod = PingMethod.through;
         notifyListeners();
       }
-      unawaited(pingServers());
+      // Batch pings are latency-only; measure the selected node so enabling
+      // the setting shows a real number instead of silently doing nothing.
+      unawaited(_pingSelectedNode());
     } else {
       speeds.clear();
       notifyListeners();
@@ -3352,6 +3737,75 @@ class AppState extends ChangeNotifier {
     _reloadRouteIfConnected();
   }
 
+  Future<void> setKillSwitch(bool v) async {
+    if (killSwitch == v) return;
+    killSwitch = v;
+    notifyListeners();
+    _saveSoon();
+    // Rebuild the live TUN so setBlocking() takes effect without a manual
+    // disconnect. Always-on/lockdown still lives in Android VPN settings.
+    _reloadRouteIfConnected();
+  }
+
+  /// Verifies the live path: exit IP, country, DNS resolver and IPv6.
+  Future<LeakCheckResult> runConnectionLeakCheck() async {
+    final core = activeCore;
+    final profile = selectedProfile;
+    if (vpnStatus != VpnUiStatus.connected || core == null || profile == null) {
+      return const LeakCheckResult(
+        verdict: LeakVerdict.unavailable,
+        error: 'not-connected',
+      );
+    }
+    final socks = liveSocksPort(core, profile);
+    final sw = Stopwatch()..start();
+    // Hard ceiling on top of the per-request timeouts. The sheet must always
+    // end with an answer (even "timeout"), never an endless spinner.
+    final result =
+        await runLeakCheck(
+          socksPort: socks,
+          directIsTunnel: isTunOnlyLiveCore(core),
+          expectedCountry: profile.countryCode,
+          ipv6Enabled: tunTech.enableIpv6,
+        ).timeout(
+          const Duration(seconds: 15),
+          onTimeout: () => const LeakCheckResult(
+            verdict: LeakVerdict.unavailable,
+            error: 'timeout',
+          ),
+        );
+    unawaited(
+      _bridge.appendDiagLog(
+        tag: 'leak',
+        message:
+            'done ms=${sw.elapsedMilliseconds} verdict=${result.verdict.name} '
+            'error=${result.error ?? '-'} socks=${socks ?? 'direct'}',
+      ),
+    );
+    return result;
+  }
+
+  /// Native TUN builders read `_thujia_tun.block_on_drop` and call
+  /// `VpnService.Builder.setBlocking(true)`. Non-JSON configs (AWG INI,
+  /// TrustTunnel TOML) are left untouched; Android always-on covers those.
+  String _applyKillSwitch(String config) {
+    if (!killSwitch) return config;
+    try {
+      final decoded = jsonDecode(config);
+      if (decoded is! Map) return config;
+      final root = Map<String, dynamic>.from(decoded);
+      final rawTun = root['_thujia_tun'];
+      final tun = rawTun is Map
+          ? Map<String, dynamic>.from(rawTun)
+          : <String, dynamic>{};
+      tun['block_on_drop'] = true;
+      root['_thujia_tun'] = tun;
+      return jsonEncode(root);
+    } catch (_) {
+      return config;
+    }
+  }
+
   Future<void> setBypassMode(AppBypassMode v) async {
     if (bypassMode == v) return;
     bypassMode = v;
@@ -3515,7 +3969,8 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     try {
       final loaded = await fetchFirstValidSubscription(
-        urls: [trimmed], fetch: _fetchSubscription,
+        urls: [trimmed],
+        fetch: _fetchSubscription,
       );
       final fetched = loaded.result;
       final parsed = loaded.profiles;
@@ -3525,6 +3980,10 @@ class AppState extends ChangeNotifier {
         subscriptions[idx].profiles = retainProfileIds(
           subscriptions[idx].profiles,
           parsed,
+        );
+        subscriptions[idx].groups = _mergeGroupSelections(
+          subscriptions[idx].groups,
+          loaded.groups,
         );
         _keepLiveProfile(subscriptions[idx], live);
         subscriptions[idx].updatedAt = DateTime.now();
@@ -3544,6 +4003,7 @@ class AppState extends ChangeNotifier {
               : (fetched.title ?? _host(trimmed)),
           url: trimmed,
           profiles: parsed,
+          groups: loaded.groups,
           updatedAt: DateTime.now(),
           userinfo: fetched.userinfo,
           updateIntervalHours: fetched.updateIntervalHours,
@@ -3552,6 +4012,7 @@ class AppState extends ChangeNotifier {
         activeSubscriptionId = sub.id;
       }
       _prunePingCache();
+      _validateActiveGroup();
       countryFilter = null;
       _fixSelection(retainIfMissing: _tunnelHeld);
       _markSubsDirty();
@@ -3568,9 +4029,8 @@ class AppState extends ChangeNotifier {
   Future<SubscriptionFetchResult> _fetchSubscription(String url) {
     final core = activeCore;
     final profile = selectedProfile;
-    final port = vpnStatus == VpnUiStatus.connected &&
-            core != null &&
-            profile != null
+    final port =
+        vpnStatus == VpnUiStatus.connected && core != null && profile != null
         ? liveSocksPort(core, profile)
         : null;
     return _fetcher.fetch(url, tunnelSocksPort: port);
@@ -3589,33 +4049,78 @@ class AppState extends ChangeNotifier {
 
   final _refreshing = <String>{};
 
-  Future<void> refreshSubscription(String id) async {
+  bool isRefreshingSubscription(String id) => _refreshing.contains(id);
+  bool get subscriptionsRefreshing => _refreshing.isNotEmpty;
+
+  Future<SubscriptionRefreshPlan?> refreshSubscription(
+    String id, {
+    bool confirm = true,
+  }) async {
     final sub = subscriptions.where((s) => s.id == id).firstOrNull;
-    if (sub == null) return;
-    if (sub.isLocal) return;
+    if (sub == null) return null;
+    if (sub.isLocal) return null;
     // Double-tap on "refresh" used to fetch the same subscription twice and
     // race the two results into the list.
-    if (!_refreshing.add(id)) return;
+    if (!_refreshing.add(id)) return null;
     busy = true;
     notifyListeners();
     try {
       final loaded = await fetchFirstValidSubscription(
-        urls: [sub.url, ...sub.mirrors], fetch: _fetchSubscription,
+        urls: [sub.url, ...sub.mirrors],
+        fetch: _fetchSubscription,
       );
-      final fetched = loaded.result;
-      final parsed = loaded.profiles;
-      final live = _liveProfileIfHeld(sub.id);
-      sub.profiles = retainProfileIds(sub.profiles, parsed);
-      _keepLiveProfile(sub, live);
-      sub.updatedAt = DateTime.now();
-      if (fetched.userinfo != null) sub.userinfo = fetched.userinfo;
-      sub.updateIntervalHours = fetched.updateIntervalHours;
-      if (activeSubscriptionId == id) {
-        _fixSelection(retainIfMissing: _tunnelHeld);
+      final previousKeys = sub.profiles.map((p) => p.identityKey).toSet();
+      final incomingKeys = loaded.profiles.map((p) => p.identityKey).toSet();
+      final plan = SubscriptionRefreshPlan(
+        subscriptionId: sub.id,
+        subscriptionName: sub.name,
+        incoming: loaded.profiles,
+        groups: loaded.groups,
+        fetched: loaded.result,
+        added: loaded.profiles
+            .where((p) => !previousKeys.contains(p.identityKey))
+            .toList(),
+        removed: sub.profiles
+            .where((p) => !incomingKeys.contains(p.identityKey))
+            .toList(),
+        live: _liveProfileIfHeld(sub.id),
+      );
+      final protocolCounts = <String, int>{};
+      for (final profile in loaded.profiles) {
+        protocolCounts[profile.protocol.name] =
+            (protocolCounts[profile.protocol.name] ?? 0) + 1;
       }
-      _prunePingCache();
-      _markSubsDirty();
-      await _save();
+      unawaited(
+        _bridge.appendDiagLog(
+          tag: 'subs',
+          level: 'I',
+          message:
+              'refresh ${sub.name}: current=${sub.profiles.length} '
+              'incoming=${loaded.profiles.length} '
+              'added=${plan.added.length} removed=${plan.removed.length} '
+              'bytes=${loaded.result.body.length} protocols=$protocolCounts',
+        ),
+      );
+      // Manual refresh: stage the result for the confirmation sheet.
+      if (confirm && !subRefreshAutoConfirm) return plan;
+      // Background refresh must never silently drop servers.
+      if (!confirm && !subRefreshAutoConfirm && plan.removed.isNotEmpty) {
+        sub.updatedAt = DateTime.now();
+        _markSubsDirty();
+        await _save();
+        unawaited(
+          _bridge.appendDiagLog(
+            tag: 'subs',
+            level: 'W',
+            message:
+                'refresh skipped ${sub.name}: ${plan.removed.length} removals '
+                'need confirmation',
+          ),
+        );
+        return plan;
+      }
+      await applySubscriptionRefresh(plan);
+      return null;
     } finally {
       _refreshing.remove(id);
       busy = false;
@@ -3623,22 +4128,46 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  Future<void> refreshActiveSubscription() async {
+  /// Applies a staged subscription refresh (confirmed by the user or by the
+  /// auto-confirm setting).
+  Future<void> applySubscriptionRefresh(SubscriptionRefreshPlan plan) async {
+    final sub = subscriptions
+        .where((s) => s.id == plan.subscriptionId)
+        .firstOrNull;
+    if (sub == null) return;
+    sub.profiles = retainProfileIds(sub.profiles, plan.incoming);
+    sub.groups = _mergeGroupSelections(sub.groups, plan.groups);
+    _keepLiveProfile(sub, plan.live);
+    sub.updatedAt = DateTime.now();
+    if (plan.fetched.userinfo != null) sub.userinfo = plan.fetched.userinfo;
+    sub.updateIntervalHours = plan.fetched.updateIntervalHours;
+    if (activeSubscriptionId == sub.id) {
+      _fixSelection(retainIfMissing: _tunnelHeld);
+    }
+    _prunePingCache();
+    _validateActiveGroup();
+    _markSubsDirty();
+    await _save();
+    notifyListeners();
+  }
+
+  Future<SubscriptionRefreshPlan?> refreshActiveSubscription() async {
     final id = activeSubscriptionId;
     if (id == null) throw Exception(t.emptySubs);
-    await refreshSubscription(id);
+    return refreshSubscription(id);
   }
 
   /// Refreshes every remote subscription and returns how many failed.
   ///
   /// The old version swallowed each error, so "обновить все" with no network
-  /// looked like it had simply done nothing.
+  /// looked like it had simply done nothing. Background-style apply: additions
+  /// are safe, removals wait for a manual confirmation.
   Future<int> refreshAllSubscriptions() async {
     var failed = 0;
     for (final sub in List.of(subscriptions)) {
       if (sub.isLocal) continue;
       try {
-        await refreshSubscription(sub.id);
+        await refreshSubscription(sub.id, confirm: false);
       } catch (e) {
         failed++;
         unawaited(
@@ -3655,12 +4184,17 @@ class AppState extends ChangeNotifier {
 
   Future<void> removeSubscription(String id) async {
     subscriptions = subscriptions.where((s) => s.id != id).toList();
+    if (activeGroupSubId == id) {
+      activeGroupSubId = null;
+      activeGroupName = null;
+    }
     if (activeSubscriptionId == id) {
       activeSubscriptionId = subscriptions.isEmpty
           ? null
           : subscriptions.first.id;
       countryFilter = null;
       _fixSelection();
+      _validateActiveGroup();
     }
     _prunePingCache();
     _markSubsDirty();
@@ -3682,14 +4216,20 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> setSubscriptionSources(String id, List<String> mirrors, int quota) async {
+  Future<void> setSubscriptionSources(
+    String id,
+    List<String> mirrors,
+    int quota,
+  ) async {
     final sub = subscriptions.where((s) => s.id == id).firstOrNull;
     if (sub == null || sub.isLocal) return;
     final clean = <String>[];
     for (final raw in mirrors) {
       final url = raw.trim();
       final uri = Uri.tryParse(url);
-      if (uri == null || !(uri.isScheme('http') || uri.isScheme('https')) || uri.host.isEmpty) {
+      if (uri == null ||
+          !(uri.isScheme('http') || uri.isScheme('https')) ||
+          uri.host.isEmpty) {
         throw const FormatException('Mirror URL must be http(s)');
       }
       if (url != sub.url && !clean.contains(url)) clean.add(url);
@@ -3739,8 +4279,8 @@ class AppState extends ChangeNotifier {
     // A pasted 1000-link list is CPU-bound; keep the frame pump alive.
     final parsed = raw.length > _kParseIsolateBytes
         ? await compute(_parseLinksIsolate, raw)
-        : SubscriptionParser.parse(raw);
-    if (parsed.isEmpty) throw Exception(t.noNodes);
+        : SubscriptionParser.parseDetailed(raw);
+    if (parsed.profiles.isEmpty) throw Exception(t.noNodes);
     busy = true;
     notifyListeners();
     try {
@@ -3755,7 +4295,8 @@ class AppState extends ChangeNotifier {
               ? name.trim()
               : (locale == AppLocale.ru ? 'Импорт' : 'Import'),
           url: 'local:${_uuid.v4()}',
-          profiles: parsed,
+          profiles: parsed.profiles,
+          groups: parsed.groups,
           updatedAt: DateTime.now(),
           isLocal: true,
         );
@@ -3765,7 +4306,7 @@ class AppState extends ChangeNotifier {
           for (final p in target.profiles) (p.rawUri ?? p.id),
         };
         final merged = [...target.profiles];
-        for (final p in parsed) {
+        for (final p in parsed.profiles) {
           final key = p.rawUri ?? p.id;
           if (!existing.contains(key)) {
             merged.add(p);
@@ -3773,16 +4314,18 @@ class AppState extends ChangeNotifier {
           }
         }
         target.profiles = merged;
+        target.groups = _mergeGroupSelections(target.groups, parsed.groups);
         target.updatedAt = DateTime.now();
         target.isLocal = true;
       }
       activeSubscriptionId = target.id;
       _prunePingCache();
+      _validateActiveGroup();
       countryFilter = null;
       _fixSelection(retainIfMissing: _tunnelHeld);
       _markSubsDirty();
       await _save();
-      return parsed.length;
+      return parsed.profiles.length;
     } finally {
       busy = false;
       notifyListeners();
@@ -3813,16 +4356,37 @@ class AppState extends ChangeNotifier {
       await disconnect();
     }
     activeSubscriptionId = id;
+    if (activeGroupSubId != id) {
+      activeGroupSubId = null;
+      activeGroupName = null;
+    }
     countryFilter = null;
     _fixSelection();
+    _validateActiveGroup();
     _invalidateProfileViews();
     notifyListeners();
     _saveSoon();
   }
 
   Future<void> selectProfile(String id, {bool fromAuto = false}) async {
-    if (id == selectedProfileId) return;
-    if (!fromAuto) _holdAutoSelect = true;
+    if (id == selectedProfileId) {
+      if (!fromAuto &&
+          (connectionGroup != ConnectionGroupMode.single ||
+              activeProxyGroup != null)) {
+        connectionGroup = ConnectionGroupMode.single;
+        activeGroupSubId = null;
+        activeGroupName = null;
+        notifyListeners();
+        _saveSoon();
+      }
+      return;
+    }
+    if (!fromAuto) {
+      _holdAutoSelect = true;
+      connectionGroup = ConnectionGroupMode.single;
+      activeGroupSubId = null;
+      activeGroupName = null;
+    }
     selectedProfileId = id;
     notifyListeners();
     _saveSoon();
@@ -3850,6 +4414,348 @@ class AppState extends ChangeNotifier {
     _routeReloadDebounce = Timer(const Duration(milliseconds: 400), () {
       unawaited(_reconnectAfterSelect());
     });
+  }
+
+  bool _recentlyFailed(String id) {
+    final at = _connectFailedAt[id];
+    return at != null &&
+        DateTime.now().difference(at) < const Duration(minutes: 3);
+  }
+
+  /// Alive profiles sorted by the freshest latency first.
+  List<Profile> _groupCandidatesNow() {
+    final now = DateTime.now();
+    final list = <Profile>[];
+    for (final p in profiles) {
+      if (!_eligibleForAutoVpn(p)) continue;
+      if (_recentlyFailed(p.id)) continue;
+      if (!pingIsFresh(pingMeasuredAt[p.id], now, displayedPingMaxAge)) {
+        continue;
+      }
+      if (pings[p.id] == null) continue;
+      list.add(p);
+    }
+    list.sort(
+      (a, b) => (pings[a.id] ?? 1 << 30).compareTo(pings[b.id] ?? 1 << 30),
+    );
+    return list;
+  }
+
+  Profile? _selectedGroupCandidate(List<Profile> list) {
+    final id = selectedProfileId;
+    if (id == null) return null;
+    for (final p in list) {
+      if (p.id == id) return p;
+    }
+    return null;
+  }
+
+  /// Lowest fresh verified latency for the Lowest chip, if any.
+  int? get bestGroupPing {
+    final list = _groupCandidatesNow();
+    if (list.isEmpty) return null;
+    if (connectionGroup == ConnectionGroupMode.lowest) {
+      final selected = _selectedGroupCandidate(list);
+      if (selected != null) return pings[selected.id];
+    }
+    return pings[list.first.id];
+  }
+
+  /// Latency of the node Balance is using (or will use on the first tap), so
+  /// the row does not show a number for a different server.
+  int? get balanceGroupPing {
+    final list = _groupCandidatesNow();
+    if (list.isEmpty) return null;
+    if (connectionGroup == ConnectionGroupMode.balance) {
+      final selected = _selectedGroupCandidate(list);
+      if (selected != null) return pings[selected.id];
+    }
+    return pings[list.first.id];
+  }
+
+  /// Small ranked slice for the first Lowest/Balance tap. Probing all 133
+  /// nodes before the first connect would make the row feel broken; the
+  /// background ping fills the rest of the list later.
+  List<Profile> _groupPingSubset({int limit = 16}) {
+    final now = DateTime.now();
+    final list = <Profile>[
+      for (final p in profiles)
+        if (_eligibleForAutoVpn(p) &&
+            !_recentlyFailed(p.id) &&
+            !pingIsFresh(pingMeasuredAt[p.id], now, displayedPingMaxAge))
+          p,
+    ];
+    list.sort((a, b) {
+      final pa = pings[a.id] ?? 1 << 30;
+      final pb = pings[b.id] ?? 1 << 30;
+      if (pa != pb) return pa.compareTo(pb);
+      return a.name.compareTo(b.name);
+    });
+    return list.take(limit).toList(growable: false);
+  }
+
+  /// A verified node for the virtual Lowest / Balance row.
+  Profile? pickGroupNode({bool advance = false}) {
+    final list = _groupCandidatesNow();
+    if (list.isEmpty) return null;
+    if (connectionGroup == ConnectionGroupMode.lowest && !advance) {
+      return list.first;
+    }
+    if (advance) _balanceCursor++;
+    return list[_balanceCursor % list.length];
+  }
+
+  Subscription? get _activeSub =>
+      subscriptions.where((s) => s.id == activeSubscriptionId).firstOrNull;
+
+  /// Groups shipped by the panel for the active subscription.
+  List<ProxyGroup> get activeProxyGroups => _activeSub?.groups ?? const [];
+
+  ProxyGroup? get activeProxyGroup {
+    final sub = _activeSub;
+    final name = activeGroupName;
+    if (sub == null || name == null || activeGroupSubId != sub.id) return null;
+    return sub.groups.where((g) => g.name == name).firstOrNull;
+  }
+
+  /// Expand a group to connectable profiles. Auto groups also require the same
+  /// eligibility Smart Connect uses, so a dead/blocked member is never picked.
+  List<Profile> proxyGroupMembers(ProxyGroup group, {bool autoOnly = true}) {
+    final sub = _activeSub;
+    if (sub == null) return const [];
+    final all = resolveProxyGroupMembers(
+      group: group,
+      allGroups: sub.groups,
+      profiles: sub.profiles,
+    );
+    final out = <Profile>[];
+    for (final p in all) {
+      if (p.protocol == ProxyProtocol.panelInbound ||
+          p.protocol == ProxyProtocol.mtproto ||
+          p.protocol == ProxyProtocol.unknown) {
+        continue;
+      }
+      if (!p.canConnect(preference: corePreference)) continue;
+      if (autoOnly && !_eligibleForAutoVpn(p)) continue;
+      if (autoOnly && _recentlyFailed(p.id)) continue;
+      out.add(p);
+    }
+    return out;
+  }
+
+  /// Pick a member according to the panel group type.
+  Profile? pickProxyGroupMember(
+    ProxyGroup group, {
+    bool advance = false,
+    String? memberName,
+  }) {
+    final members = proxyGroupMembers(
+      group,
+      autoOnly: group.type != ProxyGroupType.select,
+    );
+    if (members.isEmpty) return null;
+    int? ping(String id) => displayPing(id);
+    switch (group.type) {
+      case ProxyGroupType.select:
+        final wanted = memberName ?? group.selected;
+        if (wanted != null) {
+          final hit = members.where((p) => p.name == wanted).firstOrNull;
+          if (hit != null) return hit;
+        }
+        return members.first;
+      case ProxyGroupType.urlTest:
+        final alive = members.where((p) => ping(p.id) != null).toList()
+          ..sort(
+            (a, b) => (ping(a.id) ?? 1 << 30).compareTo(ping(b.id) ?? 1 << 30),
+          );
+        if (alive.isEmpty) return members.first;
+        if (advance && selectedProfileId != null) {
+          final idx = alive.indexWhere((p) => p.id == selectedProfileId);
+          if (idx >= 0) return alive[(idx + 1) % alive.length];
+        }
+        return alive.first;
+      case ProxyGroupType.fallback:
+        final alive = members.where((p) => ping(p.id) != null).toList();
+        if (advance && selectedProfileId != null) {
+          final idx = members.indexWhere((p) => p.id == selectedProfileId);
+          if (idx >= 0) {
+            for (var i = idx + 1; i < members.length; i++) {
+              if (ping(members[i].id) != null) return members[i];
+            }
+            for (var i = 0; i <= idx; i++) {
+              if (ping(members[i].id) != null) return members[i];
+            }
+          }
+        }
+        return alive.isNotEmpty ? alive.first : members.first;
+      case ProxyGroupType.loadBalance:
+        final key = '${activeGroupSubId ?? ''}::${group.name}';
+        var cursor = _groupCursors[key] ?? 0;
+        if (advance) cursor++;
+        _groupCursors[key] = cursor;
+        final alive = members.where((p) => ping(p.id) != null).toList();
+        if (alive.isEmpty) return members[cursor % members.length];
+        return alive[cursor % alive.length];
+      case ProxyGroupType.unknown:
+        return members.first;
+    }
+  }
+
+  /// Representative ping for a real group row.
+  int? proxyGroupPing(ProxyGroup group) {
+    if (activeProxyGroup?.name == group.name && selectedProfileId != null) {
+      final selected = displayPing(selectedProfileId!);
+      if (selected != null) return selected;
+    }
+    final pick = pickProxyGroupMember(group, advance: false);
+    return pick == null ? null : displayPing(pick.id);
+  }
+
+  void _validateActiveGroup() {
+    if (activeProxyGroup != null) return;
+    activeGroupSubId = null;
+    activeGroupName = null;
+  }
+
+  /// A refresh rebuilds groups from the panel; keep the user's select choice.
+  List<ProxyGroup> _mergeGroupSelections(
+    List<ProxyGroup> old,
+    List<ProxyGroup> incoming,
+  ) {
+    final byName = {for (final g in old) g.name: g};
+    for (final g in incoming) {
+      final prev = byName[g.name];
+      if (prev?.selected != null && g.type == ProxyGroupType.select) {
+        g.selected = prev!.selected;
+      }
+    }
+    return incoming;
+  }
+
+  Future<void> setActiveProxyGroup(
+    ProxyGroup group, {
+    String? memberName,
+    bool connectNow = true,
+  }) async {
+    final sub = _activeSub;
+    if (sub == null) return;
+    final gen = ++_groupSelectGen;
+    activeGroupSubId = sub.id;
+    activeGroupName = group.name;
+    connectionGroup = ConnectionGroupMode.single;
+    if (memberName != null && group.type == ProxyGroupType.select) {
+      group.selected = memberName;
+      _markSubsDirty();
+      _saveSoon();
+    }
+    var pick = pickProxyGroupMember(group, memberName: memberName);
+    if (pick == null) {
+      // A group row must work on the first tap, like the virtual rows.
+      notifyListeners();
+      final candidates = proxyGroupMembers(
+        group,
+        autoOnly: group.type != ProxyGroupType.select,
+      ).take(16).toList();
+      if (candidates.isNotEmpty) {
+        await pingServers(
+          candidates: candidates,
+          interactive: true,
+          latencyOnly: true,
+        );
+      }
+      if (gen != _groupSelectGen || activeProxyGroup?.name != group.name) {
+        return;
+      }
+      pick = pickProxyGroupMember(group, memberName: memberName);
+    }
+    if (pick == null) {
+      lastError = t.groupEmpty;
+      notifyListeners();
+      return;
+    }
+    selectedProfileId = pick.id;
+    _holdAutoSelect = true;
+    notifyListeners();
+    _saveSoon();
+    if (!connectNow) return;
+    final live =
+        vpnStatus == VpnUiStatus.connected ||
+        vpnStatus == VpnUiStatus.connecting;
+    if (live) {
+      await _reconnectAfterSelect();
+    } else {
+      await connect();
+    }
+  }
+
+  /// Tapping Lowest/Balance selects a real node and connects. Balance advances
+  /// on every reconnect so the session is not pinned to one dead-ish server.
+  Future<void> setConnectionGroupMode(
+    ConnectionGroupMode mode, {
+    bool connectNow = true,
+  }) async {
+    final wasMode = connectionGroup;
+    connectionGroup = mode;
+    // A virtual Lowest/Balance row takes over from a real panel group.
+    activeGroupSubId = null;
+    activeGroupName = null;
+    if (mode == ConnectionGroupMode.single) {
+      notifyListeners();
+      return;
+    }
+    final gen = ++_groupSelectGen;
+    // First tap on Balance starts from the best node; later reconnects rotate.
+    final advance =
+        mode == ConnectionGroupMode.balance &&
+        wasMode == ConnectionGroupMode.balance;
+    var pick = pickGroupNode(advance: advance);
+    if (pick == null) {
+      // A group row must work without asking the user to ping first. Probe a
+      // small ranked slice with the fast pool, latency only, then pick.
+      notifyListeners();
+      final subset = _groupPingSubset();
+      if (subset.isNotEmpty) {
+        await pingServers(
+          candidates: subset,
+          interactive: true,
+          latencyOnly: true,
+        );
+      }
+      if (gen != _groupSelectGen || connectionGroup != mode) return;
+      pick = pickGroupNode(advance: advance);
+    }
+    if (pick == null) {
+      lastError = t.groupNeedsPing;
+      notifyListeners();
+      return;
+    }
+    selectedProfileId = pick.id;
+    _holdAutoSelect = true;
+    notifyListeners();
+    _saveSoon();
+    if (!connectNow) return;
+    final live =
+        vpnStatus == VpnUiStatus.connected ||
+        vpnStatus == VpnUiStatus.connecting;
+    if (live) {
+      await _reconnectAfterSelect();
+    } else {
+      await connect();
+    }
+  }
+
+  /// Swap to the next verified node after a failed attempt.
+  void _advanceGroupForRetry() {
+    if (smartConnect) return;
+    final real = activeProxyGroup;
+    if (real != null) {
+      final next = pickProxyGroupMember(real, advance: true);
+      if (next != null) selectedProfileId = next.id;
+      return;
+    }
+    if (connectionGroup == ConnectionGroupMode.single) return;
+    final next = pickGroupNode(advance: true);
+    if (next != null) selectedProfileId = next.id;
   }
 
   Future<void> _reconnectAfterSelect() async {
@@ -3945,9 +4851,10 @@ class AppState extends ChangeNotifier {
   Future<void> _cancelPing() async {
     _pingGen++;
     final wasBusy = pinging || measuringSpeed;
+    _batchMeasuresSpeed = false;
     pinging = false;
     measuringSpeed = false;
-    pingPendingIds = const {};
+    pingPendingIds.clear();
     _clearPingProgress();
     if (!wasBusy) return;
     if (pingMethod == PingMethod.through) {
@@ -3981,13 +4888,18 @@ class AppState extends ChangeNotifier {
             (activeCore == VpnCoreId.amneziaWg ||
                 activeCore == VpnCoreId.singbox);
         if (liveTun) {
+          final useAmneziaSidecar =
+              PingService.isAmneziaWg(profile) &&
+              activeCore == VpnCoreId.amneziaWg;
           final result = await _bridge.urlTestThrough(
-            coreId: PingService.isAmneziaWg(profile) ? 'awg' : 'singbox',
+            coreId: useAmneziaSidecar ? 'awg' : 'singbox',
             configJson: '{}',
             url: url,
             // Android excludes this app from the libbox VPN: the default
             // route would measure the bare network, so use the mixed inbound.
-            listenPort: !isDesktopHost && activeCore == VpnCoreId.singbox
+            listenPort: !isDesktopHost &&
+                    !useAmneziaSidecar &&
+                    activeCore == VpnCoreId.singbox
                 ? SingboxConfigBuilder.mixedListenPort
                 : 0,
             measureSpeed: measureServerSpeed,
@@ -3999,6 +4911,14 @@ class AppState extends ChangeNotifier {
         }
         if (PingService.isAmneziaWg(profile)) {
           if (vpnStatus == VpnUiStatus.connected) return;
+          // Native sing-box carries the live tunnel, but its WireGuard
+          // endpoint does not pass traffic inside the isolated probe process.
+          // Desktop uses the :awg sidecar; Android falls back to host RTT.
+          if (!isDesktopHost) {
+            final ms = await _ping.endpointPing(profile);
+            _applyHostPing(profile.id, ms);
+            return;
+          }
           final result = await _bridge.urlTestThrough(
             coreId: 'awg',
             configJson: AwgConfigBuilder.buildConnectPayload(profile),
@@ -4052,12 +4972,7 @@ class AppState extends ChangeNotifier {
           return;
         }
         final port = useLive ? livePort : probeSocksPort(core);
-        final configText = _sidecarProbeConfig(
-          core,
-          profile,
-          port,
-          useLive: useLive,
-        );
+        final configText = _sidecarProbeConfig(core, profile, port);
         if (configText.isEmpty) return;
         final result = await _bridge.urlTestThroughSocks(
           coreId: core.wireName,
@@ -4152,9 +5067,10 @@ class AppState extends ChangeNotifier {
   void _applyThroughResult(String id, ThroughProbeResult result) {
     // Platforms already sanitize; do not re-drop real nearby RTTs as «dead».
     _onPingUpdate(id, result.latencyMs, sanitizeThrough: false);
-    if (measureServerSpeed) {
-      speeds[id] = result.mbps;
-    }
+    // Batch pings do not request a download, so mbps stays null there. A
+    // selected-node or single-node ping does, and its result belongs in the
+    // speed column.
+    if (result.mbps != null) speeds[id] = result.mbps;
     _schedulePingUi();
   }
 
@@ -4163,55 +5079,115 @@ class AppState extends ChangeNotifier {
     _onPingUpdate(id, null, sanitizeThrough: false);
   }
 
-  int? displayPing(String id, {DateTime? now}) =>
-      pingIsFresh(pingMeasuredAt[id], now ?? DateTime.now(),
-          displayedPingMaxAge)
-      ? pings[id]
-      : null;
+  int? displayPing(String id, {DateTime? now}) {
+    final at = now ?? DateTime.now();
+    if (pingIsFresh(pingMeasuredAt[id], at, displayedPingMaxAge)) {
+      return pings[id];
+    }
+    // A direct TCP probe is not a tunnel check, but it is still a useful
+    // latency while the VPN is connected and through-probing is paused.
+    if (pingIsFresh(tcpPingMeasuredAt[id], at, displayedPingMaxAge)) {
+      return tcpPings[id];
+    }
+    return null;
+  }
 
-  bool isPingStale(String id, {DateTime? now}) =>
-      pings[id] != null &&
-      !pingIsFresh(pingMeasuredAt[id], now ?? DateTime.now(),
-          displayedPingMaxAge);
+  /// True when [displayPing] is showing a direct TCP probe, not the tunnel.
+  bool isTcpPing(String id, {DateTime? now}) {
+    final at = now ?? DateTime.now();
+    return !pingIsFresh(pingMeasuredAt[id], at, displayedPingMaxAge) &&
+        pingIsFresh(tcpPingMeasuredAt[id], at, displayedPingMaxAge);
+  }
+
+  /// TCP because the method is TCP, or because auto-ping fell back to it
+  /// while the tunnel was connected.
+  bool isTcpDisplayPing(String id, {DateTime? now}) =>
+      pingMethod == PingMethod.tcp || isTcpPing(id, now: now);
+
+  bool isPingStale(String id, {DateTime? now}) {
+    final at = now ?? DateTime.now();
+    final hasAny = pings[id] != null || tcpPings[id] != null;
+    return hasAny &&
+        !pingIsFresh(pingMeasuredAt[id], at, displayedPingMaxAge) &&
+        !pingIsFresh(tcpPingMeasuredAt[id], at, displayedPingMaxAge);
+  }
 
   int? _freshSmartPing(String id, DateTime now) =>
-      pingIsFresh(pingMeasuredAt[id], now, smartPingMaxAge)
-      ? pings[id]
-      : null;
+      pingIsFresh(pingMeasuredAt[id], now, smartPingMaxAge) ? pings[id] : null;
 
   Future<void> pingProfile(Profile profile) async {
-    pingPendingIds = {...pingPendingIds, profile.id};
+    pingPendingIds.add(profile.id);
     notifyListeners();
     try {
       final ms = await _ping.ping(profile, method: PingMethod.tcp);
       tcpPings[profile.id] = ms;
-      pingPendingIds = {...pingPendingIds}..remove(profile.id);
+      tcpPingMeasuredAt[profile.id] = DateTime.now();
+      pingPendingIds.remove(profile.id);
       notifyListeners();
     } catch (_) {
-      pingPendingIds = {...pingPendingIds}..remove(profile.id);
+      pingPendingIds.remove(profile.id);
       notifyListeners();
     }
   }
 
   Future<void> pingServers({
     bool onlyMissing = false,
+    bool onlyStale = false,
     bool interactive = false,
     List<Profile>? candidates,
     bool forSmart = false,
+    bool latencyOnly = false,
+    bool tcpOnly = false,
   }) async {
     if (profiles.isEmpty) return;
     if (vpnStatus == VpnUiStatus.connecting && !forSmart) return;
-    final targets = candidates ?? PingService.selectTargets(
-      profiles: profiles,
-      pings: {for (final p in profiles) p.id: displayPing(p.id)},
-      onlyMissing: onlyMissing,
-    );
+    // A through-probe starts a sidecar and can tear down the live route.
+    // While connected, manual, header and auto batches use direct TCP
+    // instead; Smart Connect explicitly asks for through (`forSmart`) and
+    // owns the restart.
+    if (!forSmart &&
+        vpnStatus == VpnUiStatus.connected &&
+        pingMethod == PingMethod.through) {
+      tcpOnly = true;
+    }
+    final now = DateTime.now();
+    final targets =
+        candidates ??
+        (onlyStale
+            ? [
+                for (final p in profiles)
+                  if (!pingIsFresh(
+                    pingMeasuredAt[p.id],
+                    now,
+                    displayedPingMaxAge,
+                  ))
+                    p,
+              ]
+            : PingService.selectTargets(
+                profiles: profiles,
+                pings: {for (final p in profiles) p.id: displayPing(p.id)},
+                onlyMissing: onlyMissing,
+              ));
     if (targets.isEmpty) return;
     await _cancelPing();
     final gen = ++_pingGen;
     pinging = true;
-    measuringSpeed = pingMethod == PingMethod.through && measureServerSpeed;
-    pingPendingIds = {for (final p in targets) p.id};
+    // Batch pings stay latency-only. A 1 MB speed download per node pushed a
+    // 24-node batch past the 28 s channel budget, so Dart timed out and marked
+    // every node dead. Speed is measured for one explicitly pinged node.
+    final singleTarget = candidates != null && candidates.length == 1;
+    measuringSpeed =
+        !tcpOnly &&
+        pingMethod == PingMethod.through &&
+        measureServerSpeed &&
+        interactive &&
+        singleTarget &&
+        !latencyOnly;
+    _batchMeasuresSpeed = measuringSpeed;
+    pingViaTcp = tcpOnly;
+    pingPendingIds
+      ..clear()
+      ..addAll(targets.map((p) => p.id));
     pingTargetIds = {for (final p in targets) p.id};
     pingTargetCount = targets.length;
     pingStartedAt = DateTime.now();
@@ -4230,14 +5206,14 @@ class AppState extends ChangeNotifier {
       tag: 'ping',
       message:
           'start method=${pingMethod.name} targets=${targets.length}/'
-          '${profiles.length} onlyMissing=$onlyMissing '
-          'interactive=$interactive '
+          '${profiles.length} onlyMissing=$onlyMissing onlyStale=$onlyStale '
+          'interactive=$interactive tcpOnly=$tcpOnly '
           'throughWorkers=${interactive ? kPingThroughWorkersInteractive : kPingThroughWorkersBackground} '
-          'speed=$measureServerSpeed '
+          'speed=$measuringSpeed '
           'protos=$protoCounts url=${normalizePingTestUrl(pingTestUrl)}',
     );
     try {
-      if (pingMethod == PingMethod.through || forSmart) {
+      if (!tcpOnly && (pingMethod == PingMethod.through || forSmart)) {
         await _pingThroughAll(gen, targets, interactive: interactive);
       } else {
         _setPingPhase(PingProgressPhase.tcp);
@@ -4251,7 +5227,7 @@ class AppState extends ChangeNotifier {
           final retry = <Profile>[];
           await _ping.pingAll(
             wave,
-            method: pingMethod,
+            method: tcpOnly ? PingMethod.tcp : pingMethod,
             concurrency: interactive
                 ? kPingTcpWorkersInteractive
                 : kPingTcpWorkersBackground,
@@ -4261,7 +5237,11 @@ class AppState extends ChangeNotifier {
                 if (missed != null) retry.add(missed);
                 return;
               }
-              _onPingUpdate(id, ms);
+              if (tcpOnly) {
+                _onTcpPingUpdate(id, ms);
+              } else {
+                _onPingUpdate(id, ms);
+              }
             },
           );
           if (gen != _pingGen || retry.isEmpty) break;
@@ -4270,11 +5250,14 @@ class AppState extends ChangeNotifier {
         }
       }
       if (gen != _pingGen) return;
-      final alive = targets.where((p) => pings[p.id] != null).length;
+      final source = tcpOnly ? tcpPings : pings;
+      final alive = targets.where((p) => source[p.id] != null).length;
       final dead = targets.length - alive;
       await _bridge.appendDiagLog(
         tag: 'ping',
-        message: 'done alive=$alive dead=$dead method=${pingMethod.name}',
+        message:
+            'done alive=$alive dead=$dead method=${pingMethod.name} '
+            'tcpOnly=$tcpOnly',
       );
     } finally {
       if (gen == _pingGen) {
@@ -4282,12 +5265,17 @@ class AppState extends ChangeNotifier {
       }
       if (gen == _pingGen) {
         _setPingPhase(PingProgressPhase.finishing);
-        _finalizePingBatch(gen);
+        if (tcpOnly) {
+          _finalizeTcpPingBatch(gen);
+        } else {
+          _finalizePingBatch(gen);
+        }
         pinging = false;
         measuringSpeed = false;
+        _batchMeasuresSpeed = false;
         _clearPingProgress();
         notifyListeners();
-        if (pingMethod == PingMethod.through) {
+        if (pingMethod == PingMethod.through && !tcpOnly) {
           unawaited(_bridge.probeStop());
         }
       }
@@ -4360,14 +5348,31 @@ class AppState extends ChangeNotifier {
     } else if (ms == null) {
       _recentThroughPings.remove(id);
     }
-    if (pingPendingIds.isNotEmpty) {
-      pingPendingIds = {...pingPendingIds}..remove(id);
-    }
+    pingPendingIds.remove(id);
     if (vpnStatus == VpnUiStatus.connected && id == selectedProfileId) {
       _syncNotification();
     }
     _schedulePingUi();
     _savePingsSoon();
+  }
+
+  void _onTcpPingUpdate(String id, int? ms) {
+    tcpPings[id] = ms;
+    tcpPingMeasuredAt[id] = DateTime.now();
+    pingPendingIds.remove(id);
+    _schedulePingUi();
+  }
+
+  void _finalizeTcpPingBatch(int gen) {
+    if (gen != _pingGen || pingPendingIds.isEmpty) return;
+    final now = DateTime.now();
+    for (final id in pingPendingIds) {
+      tcpPings[id] = null;
+      tcpPingMeasuredAt[id] = now;
+    }
+    pingPendingIds.clear();
+    _invalidatePingViews();
+    notifyListeners();
   }
 
   void _finalizePingBatch(int gen) {
@@ -4380,7 +5385,7 @@ class AppState extends ChangeNotifier {
         speeds[id] = null;
       }
     }
-    pingPendingIds = const {};
+    pingPendingIds.clear();
     _invalidatePingViews();
     notifyListeners();
     _saveSoon();
@@ -4402,7 +5407,7 @@ class AppState extends ChangeNotifier {
     final socksWorkers = interactive
         ? kPingSocksWorkersInteractive
         : kPingSocksWorkersBackground;
-    final wantSpeed = measureServerSpeed;
+    final wantSpeed = _batchMeasuresSpeed;
     final sidecarProbeCap = const Duration(seconds: 12);
     final groups = PingService.groupThroughTargets(
       batch: batch,
@@ -4450,7 +5455,8 @@ class AppState extends ChangeNotifier {
       List<Profile> group, {
       required int basePort,
       required int chunkSize,
-    }) async {      if (group.isEmpty) return;
+    }) async {
+      if (group.isEmpty) return;
       final engineWire = switch (probeEngine) {
         VpnCoreId.xray => 'xray',
         VpnCoreId.mihomo => 'mihomo',
@@ -4518,7 +5524,9 @@ class AppState extends ChangeNotifier {
             }
           }
 
-          final conc = kThroughBatchHttpConcurrency.clamp(1, missIdx.length);
+          final conc = throughBatchHttpConcurrency(
+            desktop: isDesktopHost,
+          ).clamp(1, missIdx.length);
           await Future.wait([for (var w = 0; w < conc; w++) worker()]);
         }
 
@@ -4531,7 +5539,7 @@ class AppState extends ChangeNotifier {
           }
         }
 
-        try {
+        Future<List<ThroughProbeResult>> runBatchOnce() async {
           final ports = [for (var i = 0; i < chunk.length; i++) listenBase + i];
           final config = switch (probeEngine) {
             VpnCoreId.xray => XrayConfigBuilder.buildProbeBatch(
@@ -4543,40 +5551,35 @@ class AppState extends ChangeNotifier {
               basePort: listenBase,
             ),
           };
-          var results = List<ThroughProbeResult>.from(
-            await _bridge.urlTestThroughBatch(
-              coreId: engineWire,
-              configJson: config,
-              url: url,
-              listenPorts: ports,
-              measureSpeed: wantSpeed,
-              measureLatency: true,
-            ),
+          final raw = await _bridge.urlTestThroughBatch(
+            coreId: engineWire,
+            configJson: config,
+            url: url,
+            listenPorts: ports,
+            measureSpeed: wantSpeed,
+            measureLatency: true,
           );
+          if (raw.length >= chunk.length) return raw;
+          return [
+            ...raw,
+            for (var i = raw.length; i < chunk.length; i++)
+              const ThroughProbeResult(),
+          ];
+        }
+
+        try {
+          var results = await runBatchOnce();
           if (gen != _pingGen) return _ProbeChunkOutcome.aborted;
           if (!_acceptPingProbe(gen, epoch)) return _ProbeChunkOutcome.stale;
-          if (results.length < chunk.length) {
-            results = List<ThroughProbeResult>.from([
-              ...results,
-              for (var i = results.length; i < chunk.length; i++)
-                const ThroughProbeResult(),
-            ]);
-          }
-          final alive = results.where((r) => r.latencyMs != null).length;
-          // Whole chunk dead usually means the core did not come up, not that
-          // every node is down. One split; the native side already retried
-          // individual misses inside the same process.
-          if (alive == 0 && chunk.length > 8) {
-            final mid = chunk.length ~/ 2;
-            final left = await probeChunk(
-              chunk.sublist(0, mid),
-              listenBase: listenBase,
-            );
-            if (left != _ProbeChunkOutcome.applied) return left;
-            return probeChunk(
-              chunk.sublist(mid),
-              listenBase: listenBase + (kPingThroughChunkPortStride ~/ 2),
-            );
+          var alive = results.where((r) => r.latencyMs != null).length;
+          // A whole chunk failing is usually a probe-core startup problem, not
+          // every node being dead. One clean retry recovers it; recursively
+          // splitting multiplied timeouts and made a full ping take minutes.
+          if (alive == 0 && chunk.length > 1) {
+            results = await runBatchOnce();
+            if (gen != _pingGen) return _ProbeChunkOutcome.aborted;
+            if (!_acceptPingProbe(gen, epoch)) return _ProbeChunkOutcome.stale;
+            alive = results.where((r) => r.latencyMs != null).length;
           }
           final missIdx = <int>[
             for (var i = 0; i < chunk.length; i++)
@@ -4595,22 +5598,8 @@ class AppState extends ChangeNotifier {
         } catch (_) {
           if (gen != _pingGen) return _ProbeChunkOutcome.aborted;
           if (!_acceptPingProbe(gen, epoch)) return _ProbeChunkOutcome.stale;
-          if (chunk.length > 1) {
-            final mid = chunk.length ~/ 2;
-            if (mid > 0 && mid < chunk.length) {
-              final left = await probeChunk(
-                chunk.sublist(0, mid),
-                listenBase: listenBase,
-              );
-              if (left != _ProbeChunkOutcome.applied) return left;
-              return probeChunk(
-                chunk.sublist(mid),
-                listenBase: listenBase + (kPingThroughChunkPortStride ~/ 2),
-              );
-            }
-          }
-          // Last resort: probe each node alone. Nodes that already answered
-          // in a previous split are not in this chunk.
+          // Last resort: probe each node alone. Do not recurse: a dead chunk
+          // must cost one timeout per node, not a binary tree of them.
           final results = List<ThroughProbeResult>.filled(
             chunk.length,
             const ThroughProbeResult(),
@@ -4624,9 +5613,10 @@ class AppState extends ChangeNotifier {
         }
       }
 
-      final parallel = interactive
-          ? kPingThroughParallelChunksInteractive
-          : kPingThroughParallelChunksBackground;
+      final parallel = throughParallelChunks(
+        interactive: interactive,
+        desktop: isDesktopHost,
+      );
       var offset = 0;
       var waves = 0;
       while (offset < group.length) {
@@ -4738,8 +5728,10 @@ class AppState extends ChangeNotifier {
       if (!pinging && !measuringSpeed) return true;
       if (gen != _pingGen) return true;
       final epoch = _pingRouteEpoch;
-      final core = CoreRouter.resolve(p,
-          preference: smartConnect ? VpnCorePreference.auto : corePreference).core;
+      final core = CoreRouter.resolve(
+        p,
+        preference: smartConnect ? VpnCorePreference.auto : corePreference,
+      ).core;
       if (core == null) {
         if (!_acceptPingProbe(gen, epoch)) return false;
         _applyThroughResult(p.id, const ThroughProbeResult());
@@ -4753,13 +5745,7 @@ class AppState extends ChangeNotifier {
             p.id == selectedProfileId &&
             activeCore == core;
         final port = useLive ? livePort : probeSocksPort(core) + workerSlot;
-        final configText = _sidecarProbeConfig(
-          core,
-          p,
-          port,
-          useLive: useLive,
-          rpcOffset: workerSlot,
-        );
+        final configText = _sidecarProbeConfig(core, p, port);
         if (configText.isEmpty) {
           if (!_acceptPingProbe(gen, epoch)) return false;
           _applyThroughResult(p.id, const ThroughProbeResult());
@@ -4797,7 +5783,8 @@ class AppState extends ChangeNotifier {
 
     Future<void> runVanillaWgGroup(List<Profile> group) async {
       if (group.isEmpty) return;
-      _setPingPhase(PingProgressPhase.wireguard);      final n = throughWorkers.clamp(1, kPingThroughWorkersInteractive);
+      _setPingPhase(PingProgressPhase.wireguard);
+      final n = throughWorkers.clamp(1, kPingThroughWorkersInteractive);
       var offset = 0;
       var waves = 0;
       while (offset < group.length) {
@@ -4812,7 +5799,11 @@ class AppState extends ChangeNotifier {
           final resolved = await Future.wait([
             for (final p in chunk)
               SingboxConfigBuilder.resolveWireGuardPeer(
-                Map<String, dynamic>.from(UriParsers.effectiveOutbound(p)),
+                PingService.isAmneziaWg(p)
+                    ? AwgConfigBuilder.wireGuardOutbound(p)
+                    : Map<String, dynamic>.from(
+                        UriParsers.effectiveOutbound(p),
+                      ),
               ),
           ]);
           if (!_acceptPingProbe(gen, epoch)) continue;
@@ -5000,16 +5991,20 @@ class AppState extends ChangeNotifier {
         final p = group[index];
         final epoch = _pingRouteEpoch;
         try {
+          // Live AWG: native sing-box mixed inbound when that is the active
+          // core; the :awg sidecar remains for the legacy/desktop core.
           final liveTun =
               vpnStatus == VpnUiStatus.connected &&
               p.id == selectedProfileId &&
-              activeCore == VpnCoreId.amneziaWg;
+              (activeCore == VpnCoreId.singbox ||
+                  activeCore == VpnCoreId.amneziaWg);
           if (liveTun) {
+            final native = activeCore == VpnCoreId.singbox;
             final result = await _bridge.urlTestThrough(
-              coreId: 'awg',
+              coreId: native ? 'singbox' : 'awg',
               configJson: '{}',
               url: url,
-              listenPort: 0,
+              listenPort: native ? SingboxConfigBuilder.mixedListenPort : 0,
               measureSpeed: wantSpeed,
               measureLatency: true,
               useLiveInbound: true,
@@ -5084,20 +6079,12 @@ class AppState extends ChangeNotifier {
     await recycleProbe();
   }
 
-  String _sidecarProbeConfig(
-    VpnCoreId core,
-    Profile profile,
-    int port, {
-    bool useLive = false,
-    int rpcOffset = 0,
-  }) {
+  String _sidecarProbeConfig(VpnCoreId core, Profile profile, int port) {
     return switch (core) {
       VpnCoreId.mieru => MieruConfigBuilder.build(
         profile,
         socksListenPort: port,
-        rpcListenPort: useLive
-            ? MieruConfigBuilder.rpcPort
-            : kMieruProbeRpcPort + rpcOffset,
+        rpcListenPort: 0,
       ),
       VpnCoreId.trusttunnel => TrustTunnelConfigBuilder.build(
         profile,
@@ -5161,7 +6148,7 @@ class AppState extends ChangeNotifier {
     _syncDesktopNetWatch();
     if (!keepConnectingUi) {
       _reconnectTimer?.cancel();
-    _netCheckTimer?.cancel();
+      _netCheckTimer?.cancel();
       _reconnectTimer = null;
       _reconnectAttempts = 0;
       vpnStatus = VpnUiStatus.connecting;
@@ -5213,6 +6200,16 @@ class AppState extends ChangeNotifier {
           ? tunTech.copyWith(useFragment: true)
           : tunTech;
       TunTechOptions.current = tech;
+      Map<String, dynamic>? wireGuardOverride;
+      if (profile.protocol == ProxyProtocol.wireguard) {
+        wireGuardOverride = await SingboxConfigBuilder.resolveWireGuardPeer(
+          UriParsers.effectiveOutbound(profile),
+        );
+      } else if (profile.protocol == ProxyProtocol.awg) {
+        wireGuardOverride = await SingboxConfigBuilder.resolveWireGuardPeer(
+          AwgConfigBuilder.wireGuardOutbound(profile),
+        );
+      }
       final builtConfig = switch (core) {
         VpnCoreId.xray => XrayConfigBuilder.build(
           profile,
@@ -5282,15 +6279,13 @@ class AppState extends ChangeNotifier {
           packageBypass: usesVpnServicePackages,
           androidHevSocks: !isDesktopHost,
           route: policy,
-          outboundOverride: profile.protocol == ProxyProtocol.wireguard
-              ? await SingboxConfigBuilder.resolveWireGuardPeer(
-                  UriParsers.effectiveOutbound(profile),
-                )
-              : null,
+          outboundOverride: wireGuardOverride,
         ),
       };
       // Android: lock the loopback inbounds so other apps cannot use them.
-      final configJson = LocalProxyAuth.apply(core, builtConfig);
+      final configJson = _applyKillSwitch(
+        LocalProxyAuth.apply(core, builtConfig),
+      );
       _proofMarker =
           'traffic-proof ${DateTime.now().millisecondsSinceEpoch} ${core.wireName}';
       final via = UriParsers.effectiveOutbound(profile);
@@ -5305,7 +6300,7 @@ class AppState extends ChangeNotifier {
             'pkgs=${bypassPackages.length} hosts=${bypassHosts.length} '
             'fallback=$_didXrayFallback fragment=$_sessionUseFragment '
             'configBytes=${configJson.length} adblock=${policy.adblockEnabled} '
-            'ads=${policy.adblockDomains.length}',
+            'ads=${policy.adblockDomains.length} kill=$killSwitch',
       );
       await _bridge.appendDiagLog(tag: 'connect', message: _proofMarker);
       if (cancelled()) return;
@@ -5498,6 +6493,53 @@ class AppState extends ChangeNotifier {
       }
       return;
     }
+    final realGroup = activeProxyGroup;
+    if (realGroup != null) {
+      final gen = ++_groupSelectGen;
+      var pick = pickProxyGroupMember(
+        realGroup,
+        advance:
+            realGroup.type == ProxyGroupType.loadBalance ||
+            realGroup.type == ProxyGroupType.fallback,
+      );
+      if (pick == null) {
+        final candidates = proxyGroupMembers(
+          realGroup,
+          autoOnly: realGroup.type != ProxyGroupType.select,
+        ).take(16).toList();
+        if (candidates.isNotEmpty) {
+          await pingServers(
+            candidates: candidates,
+            interactive: true,
+            latencyOnly: true,
+          );
+        }
+        if (gen != _groupSelectGen) return;
+        pick = pickProxyGroupMember(realGroup);
+      }
+      if (pick == null) {
+        lastError = t.groupEmpty;
+        notifyListeners();
+        return;
+      }
+      selectedProfileId = pick.id;
+      _holdAutoSelect = true;
+      notifyListeners();
+      _saveSoon();
+      try {
+        await connect();
+      } catch (e) {
+        lastError = lastError == null || lastError == t.friendlyError
+            ? _soft('$e')
+            : lastError;
+        notifyListeners();
+      }
+      return;
+    }
+    if (connectionGroup != ConnectionGroupMode.single) {
+      await setConnectionGroupMode(connectionGroup);
+      return;
+    }
     final profile = selectedProfile;
     if (profile == null) {
       lastError = t.noNodeSelected;
@@ -5582,20 +6624,11 @@ class AppState extends ChangeNotifier {
     await Future<void>.delayed(const Duration(milliseconds: 400));
   }
 
-  Future<void> _waitWhilePinging({
-    Duration timeout = const Duration(seconds: 4),
-  }) async {
-    if (!pinging) return;
-    final sw = Stopwatch()..start();
-    while (pinging && sw.elapsed < timeout) {
-      await Future<void>.delayed(const Duration(milliseconds: 80));
-    }
-  }
-
   Future<Map<String, PathSample>> _measureSmartPaths(
     List<Profile> shortlist,
   ) async {
-    await _waitWhilePinging();
+    // Smart Connect is interactive: use the fast worker pool and let
+    // pingServers cancel any rolling auto-ping instead of waiting for it.
     final samples = <String, PathSample>{};
     final missing = <Profile>[];
     final now = DateTime.now();
@@ -5614,7 +6647,12 @@ class AppState extends ChangeNotifier {
       }
     }
     if (missing.isNotEmpty) {
-      await pingServers(candidates: missing, forSmart: true);
+      await pingServers(
+        candidates: missing,
+        forSmart: true,
+        interactive: true,
+        latencyOnly: true,
+      );
       for (final profile in missing) {
         final ms = _freshSmartPing(profile.id, DateTime.now());
         samples[profile.id] = ms == null || ms <= 0
@@ -5693,10 +6731,15 @@ class AppState extends ChangeNotifier {
       profileId: profile.id,
       family: transportFamilyOf(profile),
     );
-    final current = _smartReserve[_activeSmartNetworkKey] ?? const <ReserveNode>[];
+    final current =
+        _smartReserve[_activeSmartNetworkKey] ?? const <ReserveNode>[];
     _smartReserve[_activeSmartNetworkKey] = [
-      ReserveNode(profileId: profile.id, fingerprint: reserveFingerprint(profile),
-        verifiedAt: DateTime.now(), latencyMs: pings[profile.id]),
+      ReserveNode(
+        profileId: profile.id,
+        fingerprint: reserveFingerprint(profile),
+        verifiedAt: DateTime.now(),
+        latencyMs: pings[profile.id],
+      ),
       ...current.where((n) => n.profileId != profile.id),
     ].take(8).toList();
     _saveSoon();
@@ -5708,9 +6751,13 @@ class AppState extends ChangeNotifier {
     final index = list.indexWhere((n) => n.profileId == profile.id);
     if (index < 0) return;
     final old = list[index];
-    list[index] = ReserveNode(profileId: old.profileId,
-      fingerprint: old.fingerprint, verifiedAt: old.verifiedAt,
-      latencyMs: old.latencyMs, failure: reason);
+    list[index] = ReserveNode(
+      profileId: old.profileId,
+      fingerprint: old.fingerprint,
+      verifiedAt: old.verifiedAt,
+      latencyMs: old.latencyMs,
+      failure: reason,
+    );
     _saveSoon();
   }
 
@@ -5776,7 +6823,6 @@ class AppState extends ChangeNotifier {
     _beginSmartTrace();
     _armConnectWatchdog(timeout: const Duration(seconds: 90));
     notifyListeners();
-    await _waitWhilePinging();
 
     try {
       final seed = _traceProfile();
@@ -5806,8 +6852,12 @@ class AppState extends ChangeNotifier {
           .where(
             (p) =>
                 _eligibleForAutoVpn(p) &&
-                smartCandidateAllowed(p, smartCountryMode, smartCountries,
-                    smartBlockedProfileIds),
+                smartCandidateAllowed(
+                  p,
+                  smartCountryMode,
+                  smartCountries,
+                  smartBlockedProfileIds,
+                ),
           )
           .toList();
       final heldCandidate = _holdAutoSelect ? selectedProfile : null;
@@ -5832,7 +6882,8 @@ class AppState extends ChangeNotifier {
       final ready = eligible
           .where((p) => !_smartCooldowns.contains(network, p.id, now))
           .toList();
-      if (held == null && _activityAvoidProfileId != null &&
+      if (held == null &&
+          _activityAvoidProfileId != null &&
           ready.any((p) => p.id != _activityAvoidProfileId)) {
         ready.removeWhere((p) => p.id == _activityAvoidProfileId);
       }
@@ -5851,8 +6902,12 @@ class AppState extends ChangeNotifier {
           ? distributeSmartCandidates(available, subscriptions)
           : available;
       final pool = held == null ? autoAvailable : [held, ...available];
-      final fastReserve = held == null && !skipReserve &&
-          smartReserve.any((n) => autoAvailable.any((p) => p.id == n.profileId));
+      final fastReserve =
+          held == null &&
+          !skipReserve &&
+          smartReserve.any(
+            (n) => autoAvailable.any((p) => p.id == n.profileId),
+          );
       final stored = smartPreferWinner
           ? _smartWinners[_activeSmartNetworkKey]
           : null;
@@ -5881,8 +6936,9 @@ class AppState extends ChangeNotifier {
               max: smartShortlist,
             );
       if (fastReserve) {
-        final cached = smartReserve.where((n) =>
-            autoAvailable.any((p) => p.id == n.profileId)).toList();
+        final cached = smartReserve
+            .where((n) => autoAvailable.any((p) => p.id == n.profileId))
+            .toList();
         final byId = {for (final p in autoAvailable) p.id: p};
         shortlist
           ..clear()
@@ -5930,19 +6986,21 @@ class AppState extends ChangeNotifier {
         samples: samples,
         net: net,
       );
-      final priorities = <String, SmartPriority>{
-        for (final c in ranked)
-          c.profile.id: smartPriorityFor(
-            profile: c.profile,
-            sample: c.sample,
-            countryMode: smartCountryMode!,
-            selectedCountries: smartCountries,
-            favoriteCountry: smartFavoriteCountry,
-            preferredProtocol: smartPreferredProtocol,
-            successes: (_smartStats[c.profile.id]?['success'] ?? 0).toInt(),
-            failures: (_smartStats[c.profile.id]?['failure'] ?? 0).toInt(),
-          ),
-      };
+      final statsNow = DateTime.now();
+      final priorities = <String, SmartPriority>{};
+      for (final c in ranked) {
+        final history = smartHistoryOf(c.profile.id, now: statsNow);
+        priorities[c.profile.id] = smartPriorityFor(
+          profile: c.profile,
+          sample: c.sample,
+          countryMode: smartCountryMode!,
+          selectedCountries: smartCountries,
+          favoriteCountry: smartFavoriteCountry,
+          preferredProtocol: smartPreferredProtocol,
+          successes: history.successes,
+          failures: history.failures,
+        );
+      }
       ranked.sort((a, b) {
         double adjusted(ScoredCandidate c) {
           final appBonus = smartAnalyzeApps && _lastSmartApp != null
@@ -6002,8 +7060,9 @@ class AppState extends ChangeNotifier {
         lastError = null;
         vpnStatus = VpnUiStatus.connecting;
         _armConnectWatchdog(timeout: const Duration(seconds: 28));
-        final source = subscriptions.where((s) =>
-            s.profiles.any((p) => p.id == attempt.profile.id)).firstOrNull;
+        final source = subscriptions
+            .where((s) => s.profiles.any((p) => p.id == attempt.profile.id))
+            .firstOrNull;
         if (source != null && activeSubscriptionId != source.id) {
           activeSubscriptionId = source.id;
           _invalidateProfileViews();
@@ -6213,6 +7272,7 @@ class AppState extends ChangeNotifier {
     await _bridge.stop();
     activeCore = null;
     exitIp = null;
+    exitCountryCode = null;
     exitIpChecking = false;
     if (!keepError) {
       vpnStatus = VpnUiStatus.disconnected;
@@ -6278,7 +7338,8 @@ class AppState extends ChangeNotifier {
 int _clampUiScale(int? raw) => clampDesktopUiScalePercent(raw);
 
 /// Large share-link blobs are parsed off the UI isolate ([importShareLinks]).
-List<Profile> _parseLinksIsolate(String raw) => SubscriptionParser.parse(raw);
+SubscriptionParseResult _parseLinksIsolate(String raw) =>
+    SubscriptionParser.parseDetailed(raw);
 
 Map<String, int> _readTableCols(String? raw) {
   if (raw == null || raw.isEmpty) return {};

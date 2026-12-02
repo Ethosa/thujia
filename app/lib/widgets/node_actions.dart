@@ -1,11 +1,14 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:vpn_mastery/l10n/app_strings.dart';
 import 'package:vpn_mastery/models/profile.dart';
 import 'package:vpn_mastery/platform/host.dart';
+import 'package:vpn_mastery/platform/sensitive_clipboard.dart';
 import 'package:vpn_mastery/services/app_state.dart';
+import 'package:vpn_mastery/services/smart_connect/priority.dart';
 import 'package:vpn_mastery/utils/display_labels.dart';
+import 'package:vpn_mastery/widgets/priority_sheet.dart';
+import 'package:vpn_mastery/widgets/secure_screen.dart';
 import 'package:vpn_mastery/widgets/ui_feedback.dart';
 
 Future<void> showNodeActions(
@@ -14,8 +17,13 @@ Future<void> showNodeActions(
   required Profile profile,
 }) async {
   final t = state.t;
+  final items = _items(context, state, profile, t);
+
+  // Pop the action sheet first and run the action only after its route is
+  // gone. Popping and opening another sheet in the same callback used to race
+  // the route animation: the QR/points sheet could open and vanish.
   if (isDesktopHost) {
-    await showDialog<void>(
+    final picked = await showDialog<_Item>(
       context: context,
       builder: (ctx) => SimpleDialog(
         title: Text(
@@ -24,12 +32,9 @@ Future<void> showNodeActions(
           overflow: TextOverflow.ellipsis,
         ),
         children: [
-          for (final item in _items(context, state, profile, t))
+          for (final item in items)
             SimpleDialogOption(
-              onPressed: () {
-                Navigator.pop(ctx);
-                item.onTap();
-              },
+              onPressed: () => Navigator.pop(ctx, item),
               child: Row(
                 children: [
                   Icon(item.icon, size: 20),
@@ -41,10 +46,14 @@ Future<void> showNodeActions(
         ],
       ),
     );
+    if (picked != null) {
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      picked.onTap();
+    }
     return;
   }
 
-  await showModalBottomSheet<void>(
+  final picked = await showModalBottomSheet<_Item>(
     context: context,
     showDragHandle: true,
     builder: (ctx) {
@@ -52,20 +61,21 @@ Future<void> showNodeActions(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            for (final item in _items(context, state, profile, t))
+            for (final item in items)
               ListTile(
                 leading: Icon(item.icon),
                 title: Text(item.label),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  item.onTap();
-                },
+                onTap: () => Navigator.pop(ctx, item),
               ),
           ],
         ),
       );
     },
   );
+  if (picked != null) {
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    picked.onTap();
+  }
 }
 
 class _Item {
@@ -83,7 +93,16 @@ List<_Item> _items(
   AppStrings t,
 ) {
   final fav = state.isFavorite(profile.id);
+  final priority = state.smartPriorityOf(profile, forDisplay: true);
   return [
+    if (priority != null)
+      _Item(
+        icon: Icons.military_tech_rounded,
+        label:
+            '${t.isRu ? "Баллы" : "Points"} · '
+            '${priority.total}/${SmartPriority.maxTotal}',
+        onTap: () => showPrioritySheet(host, state: state, profile: profile),
+      ),
     _Item(
       icon: fav ? Icons.star_rounded : Icons.star_outline_rounded,
       label: fav ? t.unfavorite : t.favorite,
@@ -115,9 +134,11 @@ List<_Item> _items(
           : Icons.block_rounded,
       label: state.isSmartBlocked(profile)
           ? (t.isRu ? 'Разрешить автовыбор' : 'Allow auto selection')
-          : (t.isRu ? 'Исключить из автовыбора' : 'Exclude from auto selection'),
-      onTap: () => state.setSmartBlocked(
-        profile, !state.isSmartBlocked(profile)),
+          : (t.isRu
+                ? 'Исключить из автовыбора'
+                : 'Exclude from auto selection'),
+      onTap: () =>
+          state.setSmartBlocked(profile, !state.isSmartBlocked(profile)),
     ),
   ];
 }
@@ -132,7 +153,7 @@ Future<void> _copyLink(
     if (host.mounted) showAppSnack(host, state.t.noNodeLink);
     return;
   }
-  await Clipboard.setData(ClipboardData(text: raw));
+  await SensitiveClipboard.setText(raw);
   if (host.mounted) showAppSnack(host, state.t.nodeCopied);
 }
 
@@ -143,26 +164,28 @@ Future<void> _showQr(BuildContext host, AppState state, Profile profile) async {
     return;
   }
   if (raw.length > 1200) {
-    await Clipboard.setData(ClipboardData(text: raw));
+    await SensitiveClipboard.setText(raw);
     if (host.mounted) showAppSnack(host, state.t.shareQrTooLong);
     return;
   }
   if (!host.mounted) return;
   await showDialog<void>(
     context: host,
-    builder: (c) => AlertDialog(
-      title: Text(state.t.shareNodeQr),
-      content: SizedBox(
-        width: 240,
-        height: 240,
-        child: QrImageView(data: raw, backgroundColor: Colors.white),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(c),
-          child: Text(state.t.cancel),
+    builder: (c) => SecureScreen(
+      child: AlertDialog(
+        title: Text(state.t.shareNodeQr),
+        content: SizedBox(
+          width: 240,
+          height: 240,
+          child: QrImageView(data: raw, backgroundColor: Colors.white),
         ),
-      ],
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c),
+            child: Text(state.t.cancel),
+          ),
+        ],
+      ),
     ),
   );
 }

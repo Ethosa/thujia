@@ -5,6 +5,7 @@ import 'package:vpn_mastery/platform/android_intents.dart';
 import 'package:vpn_mastery/platform/host.dart';
 import 'package:vpn_mastery/platform/windows_host.dart';
 import 'package:vpn_mastery/services/app_state.dart';
+import 'package:vpn_mastery/widgets/secure_screen.dart';
 import 'package:vpn_mastery/widgets/ui_feedback.dart';
 
 class PendingActionBinder extends StatefulWidget {
@@ -41,10 +42,11 @@ class _PendingActionBinderState extends State<PendingActionBinder> {
         ? await WindowsHost.takePendingAction()
         : await AndroidIntents.takePendingAction();
     if (first != null) await _run(first);
-    _sub = (isWindowsHost
-            ? WindowsHost.pendingStream()
-            : AndroidIntents.pendingStream())
-        .listen(_run, onError: (_) {});
+    _sub =
+        (isWindowsHost
+                ? WindowsHost.pendingStream()
+                : AndroidIntents.pendingStream())
+            .listen(_run, onError: (_) {});
   }
 
   Future<void> _run(Map<String, String?> payload) async {
@@ -64,10 +66,7 @@ class _PendingActionBinderState extends State<PendingActionBinder> {
         return;
       }
       if (!mounted) return;
-      final message = await state.handleExternalAction(
-        action,
-        payload['text'],
-      );
+      final message = await state.handleExternalAction(action, payload['text']);
       if (!mounted || message == null || message.isEmpty) return;
       showAppSnack(context, message);
     } catch (e) {
@@ -85,31 +84,33 @@ class _PendingActionBinderState extends State<PendingActionBinder> {
     final preview = raw.length > 160 ? '${raw.substring(0, 160)}…' : raw;
     final ok = await showDialog<bool>(
       context: ctx,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(t.externalImportTitle),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(t.externalImportBody),
-            const SizedBox(height: 12),
-            SelectableText(
-              preview,
-              maxLines: 4,
-              style: Theme.of(dialogContext).textTheme.bodySmall,
+      builder: (dialogContext) => SecureScreen(
+        child: AlertDialog(
+          title: Text(t.externalImportTitle),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(t.externalImportBody),
+              const SizedBox(height: 12),
+              SelectableText(
+                preview,
+                maxLines: 4,
+                style: Theme.of(dialogContext).textTheme.bodySmall,
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: Text(t.cancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: Text(t.add),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: Text(t.cancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: Text(t.add),
-          ),
-        ],
       ),
     );
     return ok == true;

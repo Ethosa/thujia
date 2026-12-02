@@ -39,12 +39,14 @@ class PingProgressBanner extends StatelessWidget {
     final total = state.pingTargetCount;
     final alive = state.pingAliveCount;
     final frac = state.pingProgressFraction.clamp(0.0, 1.0);
+    final aliveFrac = total > 0 ? (alive / total).clamp(0.0, 1.0) : 0.0;
+    final aliveColor = theme.brightness == Brightness.dark
+        ? const Color(0xFF54D98C)
+        : const Color(0xFF1B873B);
     final elapsed = formatDuration(state.pingElapsed);
     final eta = state.pingEta;
-    final etaText = eta == null
-        ? null
-        : t.pingProgressEta(formatDuration(eta));
-    final method = state.pingMethod == PingMethod.through
+    final etaText = eta == null ? null : t.pingProgressEta(formatDuration(eta));
+    final method = state.pingMethod == PingMethod.through && !state.pingViaTcp
         ? t.pingMethodThrough
         : t.pingMethodTcp;
     final phase = t.pingProgressPhase(state.pingPhase);
@@ -74,10 +76,26 @@ class PingProgressBanner extends StatelessWidget {
             children: [
               ClipRRect(
                 borderRadius: BorderRadius.circular(4),
-                child: LinearProgressIndicator(
-                  value: frac > 0 ? frac : null,
-                  minHeight: dense ? 4 : 5,
-                  backgroundColor: scheme.surfaceContainerHighest,
+                child: SizedBox(
+                  height: dense ? 4 : 5,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      ColoredBox(color: scheme.surfaceContainerHighest),
+                      FractionallySizedBox(
+                        alignment: Alignment.centerLeft,
+                        widthFactor: frac,
+                        child: ColoredBox(
+                          color: scheme.primary.withValues(alpha: 0.55),
+                        ),
+                      ),
+                      FractionallySizedBox(
+                        alignment: Alignment.centerLeft,
+                        widthFactor: aliveFrac,
+                        child: ColoredBox(color: aliveColor),
+                      ),
+                    ],
+                  ),
                 ),
               ),
               SizedBox(height: dense ? 6 : 8),

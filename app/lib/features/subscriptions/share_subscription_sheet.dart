@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:vpn_mastery/l10n/app_strings.dart';
 import 'package:vpn_mastery/models/subscription.dart';
 import 'package:vpn_mastery/platform/host.dart';
+import 'package:vpn_mastery/platform/sensitive_clipboard.dart';
 import 'package:vpn_mastery/services/app_state.dart';
+import 'package:vpn_mastery/widgets/secure_screen.dart';
 import 'package:vpn_mastery/widgets/ui_feedback.dart';
 
 Future<void> showShareSubscriptionSheet(
@@ -19,11 +20,13 @@ Future<void> showShareSubscriptionSheet(
     return;
   }
 
-  final body = _ShareSubscriptionBody(
-    name: subscription.name,
-    payload: payload,
-    t: t,
-    hostContext: context,
+  final body = SecureScreen(
+    child: _ShareSubscriptionBody(
+      name: subscription.name,
+      payload: payload,
+      t: t,
+      hostContext: context,
+    ),
   );
 
   if (isDesktopHost) {
@@ -61,7 +64,7 @@ class _ShareSubscriptionBody extends StatelessWidget {
   final BuildContext hostContext;
 
   Future<void> _copy(BuildContext sheetContext) async {
-    await Clipboard.setData(ClipboardData(text: payload));
+    await SensitiveClipboard.setText(payload);
     if (sheetContext.mounted) Navigator.of(sheetContext).pop();
     if (hostContext.mounted) {
       showAppSnack(hostContext, t.copiedShare);

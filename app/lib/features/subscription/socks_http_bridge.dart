@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:vpn_mastery/services/local_proxy_auth.dart';
@@ -12,18 +13,37 @@ import 'package:vpn_mastery/services/local_proxy_auth.dart';
 /// SOCKS5 port while only some have an HTTP one. Supports `CONNECT` (https)
 /// and absolute-form requests (plain http, forced to `Connection: close` so
 /// a pooled proxy connection is never reused for another host).
+class BridgeAuth {
+  const BridgeAuth(this.username, this.password);
+
+  final String username;
+  final String password;
+
+  String get header =>
+      'Basic ${base64.encode(utf8.encode('$username:$password'))}';
+}
+
 Future<T> withSocksHttpBridge<T>(
   int socksPort,
-  Future<T> Function(int httpProxyPort) body,
-) async {
+  Future<T> Function(int httpProxyPort, BridgeAuth? auth) body, {
+  bool? requireAuth,
+}) async {
+  // The bridge forwards to the authenticated live SOCKS. Without its own
+  // check it would be a loopback bypass for every other app on the phone, so
+  // always require a fresh per-call password. Tests that only exercise the
+  // transport can opt out with requireAuth: false.
+  final secured = requireAuth ?? true;
+  final auth = secured ? BridgeAuth(_randomHex(8), _randomHex(16)) : null;
+  final expected = auth?.header;
+
   final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
   final clients = <Socket>{};
   final sub = server.listen((client) {
     clients.add(client);
-    _serve(client, socksPort, () => clients.remove(client));
+    _serve(client, socksPort, expected, () => clients.remove(client));
   });
   try {
-    return await body(server.port);
+    return await body(server.port, auth);
   } finally {
     await sub.cancel();
     await server.close();
@@ -33,6 +53,36 @@ Future<T> withSocksHttpBridge<T>(
   }
 }
 
+String _randomHex(int bytes) {
+  final r = Random.secure();
+  return [
+    for (var i = 0; i < bytes; i++)
+      r.nextInt(256).toRadixString(16).padLeft(2, '0'),
+  ].join();
+}
+
+/// HttpClient pointed at the bridge, with the per-call proxy credentials
+/// installed when the bridge is authenticated.
+HttpClient bridgeHttpClient(int proxyPort, BridgeAuth? auth) {
+  final client = HttpClient();
+  client.findProxy = (_) => 'PROXY 127.0.0.1:$proxyPort';
+  installBridgeProxyAuth(client, auth);
+  return client;
+}
+
+void installBridgeProxyAuth(HttpClient client, BridgeAuth? auth) {
+  if (auth == null) return;
+  client.authenticateProxy = (host, port, scheme, realm) async {
+    client.addProxyCredentials(
+      host,
+      port,
+      realm ?? '',
+      HttpClientBasicCredentials(auth.username, auth.password),
+    );
+    return true;
+  };
+}
+
 class _Upstream {
   _Upstream(this.socket, this.sub, this.leftover);
   final Socket socket;
@@ -40,7 +90,12 @@ class _Upstream {
   final List<int> leftover;
 }
 
-void _serve(Socket client, int socksPort, void Function() onClosed) {
+void _serve(
+  Socket client,
+  int socksPort,
+  String? expectedAuth,
+  void Function() onClosed,
+) {
   final head = <int>[];
   _Upstream? up;
   var closed = false;
@@ -59,12 +114,36 @@ void _serve(Socket client, int socksPort, void Function() onClosed) {
     final lines = text.split('\r\n');
     final parts = lines.first.split(' ');
     if (parts.length < 3) throw const FormatException('bad request line');
+    if (expectedAuth != null) {
+      String? presented;
+      for (final line in lines.skip(1)) {
+        final lower = line.toLowerCase();
+        if (lower.startsWith('proxy-authorization:')) {
+          presented = line.substring(line.indexOf(':') + 1).trim();
+          break;
+        }
+      }
+      if (presented != expectedAuth) {
+        client.add(
+          ascii.encode(
+            'HTTP/1.1 407 Proxy Authentication Required\r\n'
+            'Proxy-Authenticate: Basic realm="Thujia"\r\n'
+            'Connection: close\r\n\r\n',
+          ),
+        );
+        close();
+        return;
+      }
+    }
     final method = parts[0];
     if (method.toUpperCase() == 'CONNECT') {
       final target = parts[1];
       final colon = target.lastIndexOf(':');
       if (colon <= 0) throw const FormatException('bad CONNECT target');
-      final host = target.substring(0, colon).replaceAll('[', '').replaceAll(']', '');
+      final host = target
+          .substring(0, colon)
+          .replaceAll('[', '')
+          .replaceAll(']', '');
       final port = int.parse(target.substring(colon + 1));
       final u = await _socksOpen(socksPort, host, port);
       _attach(u, client, close);
@@ -75,7 +154,11 @@ void _serve(Socket client, int socksPort, void Function() onClosed) {
     }
     final uri = Uri.parse(parts[1]);
     if (!uri.hasAuthority) throw const FormatException('not a proxy request');
-    final u = await _socksOpen(socksPort, uri.host, uri.hasPort ? uri.port : 80);
+    final u = await _socksOpen(
+      socksPort,
+      uri.host,
+      uri.hasPort ? uri.port : 80,
+    );
     _attach(u, client, close);
     up = u;
     final path = uri.hasQuery ? '${uri.path}?${uri.query}' : uri.path;
@@ -111,12 +194,19 @@ void _serve(Socket client, int socksPort, void Function() onClosed) {
       final header = head.sublist(0, end);
       final rest = head.sublist(end + 4);
       head.clear();
-      open(header, rest).then((_) => sub.resume(), onError: (_) {
-        if (!closed) {
-          client.add(ascii.encode('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n'));
-        }
-        close();
-      });
+      open(header, rest).then(
+        (_) => sub.resume(),
+        onError: (_) {
+          if (!closed) {
+            client.add(
+              ascii.encode(
+                'HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n',
+              ),
+            );
+          }
+          close();
+        },
+      );
     },
     onError: (_) => close(),
     onDone: close,
@@ -193,7 +283,16 @@ Future<_Upstream> _socksOpen(int socksPort, String host, int port) async {
     if (name.isEmpty || name.length > 255) {
       throw const SocketException('SOCKS5: bad host');
     }
-    sock.add([0x05, 0x01, 0x00, 0x03, name.length, ...name, (port >> 8) & 0xff, port & 0xff]);
+    sock.add([
+      0x05,
+      0x01,
+      0x00,
+      0x03,
+      name.length,
+      ...name,
+      (port >> 8) & 0xff,
+      port & 0xff,
+    ]);
     final reply = await read(4);
     if (reply[0] != 0x05 || reply[1] != 0x00) {
       throw SocketException('SOCKS5: connect failed (${reply[1]})');

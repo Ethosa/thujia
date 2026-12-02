@@ -122,14 +122,6 @@ const previewCores = <CoreInfo>[
     bundled: 'v1.19.31',
   ),
   CoreInfo(
-    id: 'mieru',
-    label: 'Mieru',
-    lib: 'libmieru.so',
-    present: true,
-    declared: 'v3.39.0',
-    bundled: 'v3.36.1',
-  ),
-  CoreInfo(
     id: 'openflux',
     label: 'OpenFlux',
     lib: 'openflux.exe',

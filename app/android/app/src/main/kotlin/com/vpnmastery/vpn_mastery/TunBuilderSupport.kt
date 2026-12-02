@@ -11,7 +11,11 @@ import android.net.VpnService
  * Binding once at start left in-process cores (olcRTC) talking to a dead
  * Wi-Fi after a switch to mobile data, until the user reconnected.
  */
-class UpstreamFollower(private val context: Context, private val tag: String) {
+class UpstreamFollower(
+    private val context: Context,
+    private val tag: String,
+    private val onNetwork: ((Network?) -> Unit)? = null,
+) {
     private var callback: ConnectivityManager.NetworkCallback? = null
 
     @Synchronized
@@ -22,6 +26,7 @@ class UpstreamFollower(private val context: Context, private val tag: String) {
             override fun onAvailable(network: Network) {
                 val ok = runCatching { cm.bindProcessToNetwork(network) }.getOrDefault(false)
                 DiagLog.i(tag, "upstream -> $network bound=$ok")
+                runCatching { onNetwork?.invoke(network) }
             }
 
             override fun onLost(network: Network) {
@@ -30,6 +35,7 @@ class UpstreamFollower(private val context: Context, private val tag: String) {
                 if (cm.boundNetworkForProcess == network) {
                     runCatching { cm.bindProcessToNetwork(null) }
                     DiagLog.i(tag, "upstream lost $network, unbound")
+                    runCatching { onNetwork?.invoke(null) }
                 }
             }
         }

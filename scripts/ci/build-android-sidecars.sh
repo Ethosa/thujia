@@ -19,14 +19,6 @@ for abi in "${abis[@]}"; do
   out="$APP_DIR/android/app/src/main/jniLibs/$abi"
   mkdir -p "$out"
 
-  echo "Building mieru $MIERU_VERSION for $abi"
-  (
-    cd "$ROOT/third_party/mieru"
-    CGO_ENABLED=0 GOOS=android GOARCH="$goarch" \
-      go build -trimpath -buildmode=pie -ldflags="-s -w" \
-      -o "$out/libmieru.so" ./cmd/mieru
-  )
-
   echo "Building qWDTT $QWDTT_VERSION for $abi"
   (
     cd "$ROOT/third_party/qwdtt/go_client"
@@ -72,7 +64,6 @@ for abi in "${abis[@]}"; do
     cp -f "$src" "$out/libcsqtt.so"
   ) || exit 1
 
-  printf '%s\n' "$MIERU_VERSION" >"$out/libmieru.version.txt"
   printf '%s\n' "$QWDTT_VERSION" >"$out/libqwdtt.version.txt"
   printf '%s\n' "$CSQTT_VERSION" >"$out/libcsqtt.version.txt"
   printf '%s\n' "$OPENFLUX_SHA" >"$out/libopenflux.version.txt"

@@ -3,61 +3,114 @@ import 'dart:convert';
 import 'package:uuid/uuid.dart';
 import 'package:vpn_mastery/features/subscription/awg_subscription_parser.dart';
 import 'package:vpn_mastery/features/subscription/subscription_kind.dart';
+import 'package:vpn_mastery/features/subscription/trusttunnel_deep_link.dart';
 import 'package:vpn_mastery/features/subscription/uri_parsers.dart';
 import 'package:vpn_mastery/models/profile.dart';
+import 'package:vpn_mastery/models/proxy_group.dart';
 import 'package:yaml/yaml.dart';
+
+class SubscriptionParseResult {
+  const SubscriptionParseResult({
+    this.profiles = const [],
+    this.groups = const [],
+  });
+
+  final List<Profile> profiles;
+  final List<ProxyGroup> groups;
+
+  static const empty = SubscriptionParseResult();
+}
 
 class SubscriptionParser {
   static const _uuid = Uuid();
 
   /// Parses subscription HTTP body; routes `/awg/` URLs to [AwgSubscriptionParser].
-  static List<Profile> parseSubscription(
+  static SubscriptionParseResult parseSubscriptionDetailed(
     String raw, {
     String? subscriptionUrl,
   }) {
     if (SubscriptionKind.isAwgUrl(subscriptionUrl)) {
       final awg = AwgSubscriptionParser.parse(raw);
-      if (awg.isNotEmpty) return awg;
+      if (awg.isNotEmpty) return SubscriptionParseResult(profiles: awg);
     }
-    return parse(raw);
+    return parseDetailed(raw);
   }
 
-  static List<Profile> parse(String raw) {
+  /// Backwards-compatible profile-only entry point.
+  static List<Profile> parseSubscription(
+    String raw, {
+    String? subscriptionUrl,
+  }) =>
+      parseSubscriptionDetailed(raw, subscriptionUrl: subscriptionUrl).profiles;
+
+  /// Backwards-compatible profile-only entry point.
+  static List<Profile> parse(String raw) => parseDetailed(raw).profiles;
+
+  static SubscriptionParseResult parseDetailed(String raw) {
     final trimmed = raw.trim();
-    if (trimmed.isEmpty) return [];
+    if (trimmed.isEmpty) return SubscriptionParseResult.empty;
 
     if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-      final fromJson = _parseJson(trimmed);
-      if (fromJson.isNotEmpty) return _withConfBlocks(fromJson, trimmed);
+      final fromJson = _parseJsonDetailed(trimmed);
+      if (fromJson.profiles.isNotEmpty) {
+        return _withConfBlocks(fromJson, trimmed);
+      }
     }
 
     if (trimmed.contains('proxies:')) {
-      final clash = _parseClash(trimmed);
-      if (clash.isNotEmpty) return _withConfBlocks(clash, trimmed);
+      final clash = _parseClashDetailed(trimmed);
+      if (clash.profiles.isNotEmpty) {
+        return _withConfBlocks(clash, trimmed);
+      }
     }
 
     final decoded = _tryBase64(trimmed);
     if (decoded != null) {
       final lines = _parseLines(decoded);
-      if (lines.isNotEmpty) return _withConfBlocks(lines, decoded);
+      if (lines.isNotEmpty) {
+        return _withConfBlocks(
+          SubscriptionParseResult(profiles: lines),
+          decoded,
+        );
+      }
+      final decodedTrimmed = decoded.trimLeft();
+      if (decodedTrimmed.startsWith('{') || decodedTrimmed.startsWith('[')) {
+        final fromJson = _parseJsonDetailed(decoded);
+        if (fromJson.profiles.isNotEmpty) {
+          return _withConfBlocks(fromJson, decoded);
+        }
+      }
       if (decoded.contains('proxies:')) {
-        final clash = _parseClash(decoded);
-        if (clash.isNotEmpty) return _withConfBlocks(clash, decoded);
+        final clash = _parseClashDetailed(decoded);
+        if (clash.profiles.isNotEmpty) {
+          return _withConfBlocks(clash, decoded);
+        }
       }
       final onlyConf = AwgSubscriptionParser.parseConfBlocks(decoded);
-      if (onlyConf.isNotEmpty) return onlyConf;
+      if (onlyConf.isNotEmpty) {
+        return SubscriptionParseResult(profiles: onlyConf);
+      }
     }
 
     final lines = _parseLines(trimmed);
-    if (lines.isNotEmpty) return _withConfBlocks(lines, trimmed);
-    return AwgSubscriptionParser.parseConfBlocks(trimmed);
+    if (lines.isNotEmpty) {
+      return _withConfBlocks(SubscriptionParseResult(profiles: lines), trimmed);
+    }
+    final conf = AwgSubscriptionParser.parseConfBlocks(trimmed);
+    return SubscriptionParseResult(profiles: conf);
   }
 
-  static List<Profile> _withConfBlocks(List<Profile> found, String text) {
+  static SubscriptionParseResult _withConfBlocks(
+    SubscriptionParseResult found,
+    String text,
+  ) {
     if (!text.contains('[Interface]')) return found;
     final extra = AwgSubscriptionParser.parseConfBlocks(text);
     if (extra.isEmpty) return found;
-    return [...found, ...extra];
+    return SubscriptionParseResult(
+      profiles: [...found.profiles, ...extra],
+      groups: found.groups,
+    );
   }
 
   static String? _tryBase64(String input) {
@@ -79,23 +132,42 @@ class SubscriptionParser {
 
   static List<Profile> _parseLines(String text) {
     final out = <Profile>[];
+    var samples = 0;
     for (final line in text.split(RegExp(r'[\r\n]+'))) {
       final t = line.trim();
       if (t.isEmpty || t.startsWith('#')) continue;
       if (t.toLowerCase().startsWith('vpn://')) {
-        final vpn = AwgSubscriptionParser.parse(t);
+        final vpn = AwgSubscriptionParser.parse(
+          t,
+          // Do not fall back into SubscriptionParser.parse for a single line:
+          // that is the cycle a broken vpn:// blob used to trigger.
+          allowGenericFallback: false,
+        );
         if (vpn.isNotEmpty) {
           out.addAll(vpn);
-          continue;
+        } else if (samples < 20) {
+          samples++;
+          // ignore: avoid_print
+          print('THUJIA_SUBS_DROP scheme=vpn len=${t.length}');
         }
+        // A failed Amnezia blob must not become a bogus generic profile.
+        continue;
       }
       final profile = UriParsers.parseShareLink(t, id: _uuid.v4());
-      if (profile != null) out.add(profile);
+      if (profile != null) {
+        out.add(profile);
+      } else if (samples < 20) {
+        samples++;
+        final colon = t.indexOf(':');
+        final scheme = colon > 0 ? t.substring(0, colon).toLowerCase() : '?';
+        final diag = scheme == 'tt' ? ' ${TrustTunnelDeepLink.diagnose(t)}' : '';
+        // ignore: avoid_print
+        print('THUJIA_SUBS_DROP scheme=$scheme len=${t.length}$diag');
+      }
     }
     return out;
   }
-
-  static List<Profile> _parseJson(String text) {
+  static SubscriptionParseResult _parseJsonDetailed(String text) {
     try {
       final decoded = jsonDecode(text);
       final items = <dynamic>[];
@@ -157,18 +229,82 @@ class SubscriptionParser {
           ),
         );
       }
-      return result;
+      return SubscriptionParseResult(
+        profiles: result,
+        groups: _parseJsonGroups(decoded),
+      );
     } catch (_) {
-      return [];
+      return SubscriptionParseResult.empty;
     }
   }
 
-  static List<Profile> _parseClash(String text) {
+  static List<ProxyGroup> _parseJsonGroups(dynamic decoded) {
+    if (decoded is! Map) return const [];
+    final groups = <ProxyGroup>[];
+    final outbounds = decoded['outbounds'];
+    if (outbounds is List) {
+      for (final item in outbounds) {
+        if (item is! Map) continue;
+        final map = Map<String, dynamic>.from(item);
+        final type = ProxyGroupTypeX.fromWire('${map['type'] ?? ''}');
+        if (type == ProxyGroupType.unknown) continue;
+        final name = '${map['tag'] ?? ''}'.trim();
+        final members = (map['outbounds'] as List? ?? const [])
+            .map((e) => '$e'.trim())
+            .where((e) => e.isNotEmpty)
+            .toList();
+        if (name.isEmpty || members.isEmpty) continue;
+        final def = '${map['default'] ?? ''}'.trim();
+        groups.add(
+          ProxyGroup(
+            name: name,
+            type: type,
+            members: members,
+            url: map['url']?.toString(),
+            intervalSeconds: _asInt(map['interval']),
+            toleranceMs: _asInt(map['tolerance']),
+            selected: def.isEmpty ? null : def,
+          ),
+        );
+      }
+    }
+    // Xray JSON keeps balancers under routing.balancers.
+    final routing = decoded['routing'];
+    if (routing is Map) {
+      final balancers = routing['balancers'];
+      if (balancers is List) {
+        for (final item in balancers) {
+          if (item is! Map) continue;
+          final map = Map<String, dynamic>.from(item);
+          final name = '${map['tag'] ?? ''}'.trim();
+          final selector = (map['selector'] as List? ?? const [])
+              .map((e) => '$e'.trim())
+              .where((e) => e.isNotEmpty)
+              .toList();
+          if (name.isEmpty || selector.isEmpty) continue;
+          final rawStrategy = map['strategy'];
+          final strategy = rawStrategy is Map
+              ? '${rawStrategy['type'] ?? ''}'
+              : '${rawStrategy ?? ''}';
+          groups.add(
+            ProxyGroup(
+              name: name,
+              type: ProxyGroupTypeX.fromWire(strategy),
+              members: selector,
+            ),
+          );
+        }
+      }
+    }
+    return groups;
+  }
+
+  static SubscriptionParseResult _parseClashDetailed(String text) {
     try {
       final doc = loadYaml(text);
-      if (doc is! YamlMap) return [];
+      if (doc is! YamlMap) return SubscriptionParseResult.empty;
       final proxies = doc['proxies'];
-      if (proxies is! YamlList) return [];
+      if (proxies is! YamlList) return SubscriptionParseResult.empty;
       final result = <Profile>[];
       for (final item in proxies) {
         if (item is! YamlMap) continue;
@@ -176,9 +312,38 @@ class SubscriptionParser {
         final profile = ClashMapper.toProfile(map, id: _uuid.v4());
         if (profile != null) result.add(profile);
       }
-      return result;
+      final groups = <ProxyGroup>[];
+      final rawGroups = doc['proxy-groups'] ?? doc['proxy_groups'];
+      if (rawGroups is YamlList) {
+        for (final item in rawGroups) {
+          if (item is! YamlMap) continue;
+          final map = _yamlMap(item);
+          final name = '${map['name'] ?? ''}'.trim();
+          final type = ProxyGroupTypeX.fromWire('${map['type'] ?? ''}');
+          final members = (map['proxies'] as List? ?? const [])
+              .map((e) => '$e'.trim())
+              .where((e) => e.isNotEmpty)
+              .toList();
+          if (name.isEmpty ||
+              members.isEmpty ||
+              type == ProxyGroupType.unknown) {
+            continue;
+          }
+          groups.add(
+            ProxyGroup(
+              name: name,
+              type: type,
+              members: members,
+              url: map['url']?.toString(),
+              intervalSeconds: _asInt(map['interval']),
+              toleranceMs: _asInt(map['tolerance']),
+            ),
+          );
+        }
+      }
+      return SubscriptionParseResult(profiles: result, groups: groups);
     } catch (_) {
-      return [];
+      return SubscriptionParseResult.empty;
     }
   }
 

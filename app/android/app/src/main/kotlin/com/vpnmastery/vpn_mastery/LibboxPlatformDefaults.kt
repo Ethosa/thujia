@@ -24,6 +24,10 @@ internal interface LibboxPlatformDefaults : PlatformInterface, CommandServerHand
 
     override fun registerMyInterface(name: String?) {}
 
+    // sing-box-extended adds interface binding. Thujia only uses
+    // auto_detect_interface + protect(), so there is nothing to bind here.
+    override fun bindInterfaceControl(fd: Int, interfaceName: String?) {}
+
     override fun usePlatformShell(): Boolean = false
 
     override fun checkPlatformShell() {

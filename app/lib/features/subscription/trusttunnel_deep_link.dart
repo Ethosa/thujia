@@ -5,7 +5,7 @@ import 'package:vpn_mastery/models/profile.dart';
 
 /// TrustTunnel `tt://?<base64url TLV>` decoder (DEEP_LINK.md version 1).
 class TrustTunnelDeepLink {
-  static const maxVersion = 1;
+  static const maxVersion = 2;
 
   static const tagVersion = 0x00;
   static const tagHostname = 0x01;
@@ -86,6 +86,47 @@ class TrustTunnelDeepLink {
     final amp = q.indexOf('&');
     if (amp >= 0) q = q.substring(0, amp);
     return q;
+  }
+
+  /// Diagnostic for a rejected `tt://` line. Logs only lengths/tags, never
+  /// credentials or the payload itself.
+  static String diagnose(String raw) {
+    final uri = Uri.tryParse(raw);
+    final payload =
+        (uri == null ? null : _payloadFromUri(uri)) ?? _payloadFromRaw(raw);
+    if (payload == null) return 'no-payload uri=${uri != null}';
+    var clean = payload;
+    try {
+      if (clean.contains('%')) clean = Uri.decodeComponent(clean);
+    } catch (_) {
+      // Keep the raw payload; the decoder will report the failure.
+    }
+    final bytes = _decodeBase64Url(clean);
+    if (bytes == null) {
+      final prefix = clean.length > 8 ? clean.substring(0, 8) : clean;
+      return 'b64=null len=${clean.length} prefix=$prefix';
+    }
+    final fields = decodeFields(clean);
+    if (fields == null) {
+      final hex = bytes
+          .take(12)
+          .map((b) => b.toRadixString(16).padLeft(2, '0'))
+          .join();
+      return 'tlv=null bytes=${bytes.length} hex=$hex';
+    }
+    return 'v=${fields.version} host=${fields.hostname.length} '
+        'addr=${fields.addresses.length} user=${fields.username.length} '
+        'pass=${fields.password.length} sni=${fields.customSni.length} '
+        'proto=${fields.upstreamProtocol}';
+  }
+
+  static String? _payloadFromRaw(String raw) {
+    final q = raw.indexOf('?');
+    if (q < 0) return null;
+    var payload = raw.substring(q + 1);
+    final amp = payload.indexOf('&');
+    if (amp >= 0) payload = payload.substring(0, amp);
+    return payload.isEmpty ? null : payload;
   }
 
   static String _decodeFragment(String fragment) {

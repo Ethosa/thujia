@@ -45,18 +45,18 @@ void main() {
   test('parses the native payload and skips broken rows', () {
     final rows = CoreInfo.fromList(<Object?>[
       {
-        'id': 'mieru',
-        'label': 'Mieru',
-        'lib': 'libmieru.so',
+        'id': 'qwdtt',
+        'label': 'qWDTT',
+        'lib': 'libqwdtt.so',
         'present': true,
-        'declared': 'v3.39.0',
-        'bundled': 'v3.36.1',
+        'declared': 'v1.4.5',
+        'bundled': 'v1.4.4',
       },
       {'label': 'no id'},
       'garbage',
     ]);
     expect(rows, hasLength(1));
-    expect(rows.single.label, 'Mieru');
+    expect(rows.single.label, 'qWDTT');
     expect(rows.single.versionDrift, isTrue);
   });
 }

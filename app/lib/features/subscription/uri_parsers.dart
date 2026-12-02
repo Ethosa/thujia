@@ -1058,10 +1058,11 @@ class UriParsers {
     if (publicKey.isEmpty) return null;
 
     final address = (q['address'] ?? '10.8.0.2/32').trim();
-    final dns = (q['dns'] ?? '').trim();
+    final dns = (q['dns'] ?? '').trim().replaceAll('+', ' ');
     final mtu = (q['mtu'] ?? '').trim();
     final allowed = (q['allowedips'] ?? q['allowed_ips'] ?? '0.0.0.0/0, ::/0')
-        .trim();
+        .trim()
+        .replaceAll('+', ' ');
     final psk = (q['presharedkey'] ?? q['psk'] ?? '').trim();
     final keepalive = (q['persistentkeepalive'] ?? q['keepalive'] ?? '').trim();
 
@@ -1094,7 +1095,10 @@ class UriParsers {
       'j3',
       'itime',
     ]) {
-      final v = (q[k] ?? '').trim();
+      // lucx-ui puts spaces in I1..I5 as `+` in the query. Keys are
+      // percent-decoded with `+` preserved (base64 needs it), so normalize
+      // just the AWG junk/config fields here.
+      final v = (q[k] ?? '').trim().replaceAll('+', ' ');
       if (v.isEmpty) continue;
       buf.writeln('${_awgConfKey(k)} = $v');
     }

@@ -9,15 +9,35 @@ import 'package:vpn_mastery/models/profile.dart';
 class AwgSubscriptionParser {
   static const _uuid = Uuid();
 
-  static List<Profile> parse(String raw) {
+  /// Re-entrancy guard: a broken `vpn://` line used to bounce
+  /// `SubscriptionParser.parse` → here → `SubscriptionParser.parse` until the
+  /// process allocated gigabytes and aborted.
+  static var _active = 0;
+
+  static List<Profile> parse(String raw, {bool allowGenericFallback = true}) {
+    if (_active > 0) return const [];
+    _active++;
+    try {
+      return _parse(raw, allowGenericFallback: allowGenericFallback);
+    } finally {
+      _active--;
+    }
+  }
+
+  static List<Profile> _parse(
+    String raw, {
+    required bool allowGenericFallback,
+  }) {
     final trimmed = raw.trim();
     if (trimmed.isEmpty) return [];
 
     final fromVpn = _parseVpnLines(trimmed);
     if (fromVpn.isNotEmpty) return fromVpn;
 
-    final decoded = SubscriptionParser.parse(trimmed);
-    if (decoded.isNotEmpty) return decoded;
+    if (allowGenericFallback) {
+      final decoded = SubscriptionParser.parse(trimmed);
+      if (decoded.isNotEmpty) return decoded;
+    }
 
     final b64 = _tryBase64(trimmed);
     if (b64 != null) {
@@ -25,8 +45,10 @@ class AwgSubscriptionParser {
       if (fromB64Vpn.isNotEmpty) return fromB64Vpn;
       final fromB64Conf = _parseWireGuardConfs(b64);
       if (fromB64Conf.isNotEmpty) return fromB64Conf;
-      final fromB64Generic = SubscriptionParser.parse(b64);
-      if (fromB64Generic.isNotEmpty) return fromB64Generic;
+      if (allowGenericFallback) {
+        final fromB64Generic = SubscriptionParser.parse(b64);
+        if (fromB64Generic.isNotEmpty) return fromB64Generic;
+      }
     }
 
     final fromConf = _parseWireGuardConfs(trimmed);
@@ -58,10 +80,12 @@ class AwgSubscriptionParser {
     // Undecodable blob: drop it. Re-feeding it to parseShareLink only produced
     // an "unknown" placeholder (and could bounce back here).
     if (json == null) return null;
-    final name = (AmneziaVpnUri.fragmentName(vpnUri) ??
-            '${json['name'] ?? json['description'] ?? 'AWG'}')
-        .trim();
-    final host = '${json['hostName'] ?? json['hostname'] ?? json['api_endpoint'] ?? ''}';
+    final name =
+        (AmneziaVpnUri.fragmentName(vpnUri) ??
+                '${json['name'] ?? json['description'] ?? 'AWG'}')
+            .trim();
+    final host =
+        '${json['hostName'] ?? json['hostname'] ?? json['api_endpoint'] ?? ''}';
     String server = host;
     var port = 51820;
     if (host.contains('://')) {
@@ -99,7 +123,11 @@ class AwgSubscriptionParser {
     }
 
     if (confText != null && confText.contains('[Interface]')) {
-      final fromConf = _parseWireGuardConf(confText, name: name, rawUri: vpnUri);
+      final fromConf = _parseWireGuardConf(
+        confText,
+        name: name,
+        rawUri: vpnUri,
+      );
       if (fromConf != null) return fromConf;
     }
 
@@ -118,7 +146,8 @@ class AwgSubscriptionParser {
     );
   }
 
-  static List<Profile> parseConfBlocks(String text) => _parseWireGuardConfs(text);
+  static List<Profile> parseConfBlocks(String text) =>
+      _parseWireGuardConfs(text);
 
   static List<Profile> _parseWireGuardConfs(String text) {
     final blocks = text.split(RegExp(r'(?=\[Interface\])'));
@@ -127,10 +156,7 @@ class AwgSubscriptionParser {
     for (final block in blocks) {
       final b = block.trim();
       if (!b.contains('[Interface]')) continue;
-      final p = _parseWireGuardConf(
-        b,
-        name: 'AWG ${++i}',
-      );
+      final p = _parseWireGuardConf(b, name: 'AWG ${++i}');
       if (p != null) out.add(p);
     }
     return out;
@@ -201,7 +227,8 @@ class AwgSubscriptionParser {
         'server_port': port,
         if (iface['PrivateKey'] != null) 'private_key': iface['PrivateKey'],
         if (peer['PublicKey'] != null) 'peer_public_key': peer['PublicKey'],
-        if (peer['PresharedKey'] != null) 'pre_shared_key': peer['PresharedKey'],
+        if (peer['PresharedKey'] != null)
+          'pre_shared_key': peer['PresharedKey'],
         if ((iface['Address'] ?? iface['address']) != null)
           'local_address': (iface['Address'] ?? iface['address'])!
               .split(',')
