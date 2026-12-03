@@ -386,7 +386,6 @@ vpn_mastery/
 ├─ third_party/             vendored sidecars (mieru, qwdtt, csqtt)
 ├─ scripts/                 build, packaging, sidecar and CI helpers
 ├─ installer/               Inno Setup template
-├─ docs/METHODS_TRIED.md    protocol research and field notes
 └─ .github/versions.env     single source of truth for every pinned version
 ```
 

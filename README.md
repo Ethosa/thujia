@@ -192,7 +192,7 @@ chmod +x thujia-<версия>-linux-amd64.AppImage
 
 ## Для разработчиков
 
-Сборка, архитектура, CI, точные версии ядер и правила контрибьюции описаны в [DEVELOPING.md](DEVELOPING.md). История экспериментов и полевые заметки — в [docs/METHODS_TRIED.md](docs/METHODS_TRIED.md).
+Сборка, архитектура, CI, точные версии ядер и правила контрибьюции описаны в [DEVELOPING.md](DEVELOPING.md).
 
 - [Issues](https://github.com/Ethosa/thujia/issues) — сообщения об ошибках и предложения.
 - [Releases](https://github.com/Ethosa/thujia/releases) — все версии и файлы.

@@ -356,7 +356,7 @@ object DiagLog {
         extra.forEach { (k, v) -> i("diag", "$k=$v") }
         i(
             "diag",
-            "methods: see docs/METHODS_TRIED.md — xray path=hev+socks; " +
+            "methods: xray path=hev+socks; " +
                 "do not retry native Xray TUN / blind ALPN",
         )
     }

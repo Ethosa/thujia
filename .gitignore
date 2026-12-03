@@ -90,3 +90,6 @@ app/tool/preview/out/
 # Local output from .github/scripts/release-meta.sh / release dry runs
 /release-notes.md
 /release-assets/
+
+# Private field notes (never publish)
+docs/METHODS_TRIED.md
