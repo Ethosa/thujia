@@ -1398,6 +1398,14 @@ class SingboxConfigBuilder {
       processRules: processRules,
       routeMap: routeMap,
     );
+    if (skipFakeipAdblock) {
+      // The Android hev+socks path intentionally skips the FakeIP server.
+      // RoutePolicy still emits its DNS rules, so drop those rules too or
+      // sing-box fails to start with "server not found: ads-fakeip".
+      dnsRules.removeWhere(
+        (rule) => rule['server'] == AdblockNetwork.fakeIpDnsTag,
+      );
+    }
     if (route.hasAdblock && !skipFakeipAdblock) {
       // Dest on TUN is an IP. FakeIP for ad names so we can reject without SNI.
       rules.insert(0, {
