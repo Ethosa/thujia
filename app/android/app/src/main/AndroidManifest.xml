@@ -156,31 +156,6 @@
                 android:value="vpn"/>
         </service>
 
-        <!-- Isolated process: TrustTunnel native client (C++). -->
-        <service
-            android:name=".TrustTunnelVpnService"
-            android:exported="false"
-            android:process=":tt"
-            android:foregroundServiceType="specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="vpn"/>
-        </service>
-
-        <service
-            android:name="com.adguard.trusttunnel.VpnService"
-            android:exported="false"
-            android:process=":tt"
-            android:foregroundServiceType="specialUse"
-            android:permission="android.permission.BIND_VPN_SERVICE">
-            <intent-filter>
-                <action android:name="android.net.VpnService"/>
-            </intent-filter>
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="vpn"/>
-        </service>
-
         <!-- Isolated process: olcRTC gomobile must not share libgojni with Xray. -->
         <service
             android:name=".OlcrtcVpnService"

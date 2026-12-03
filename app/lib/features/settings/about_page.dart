@@ -264,7 +264,6 @@ class _AboutPageState extends State<AboutPage> {
               _row(t.aboutXray, info.xrayVersion),
               _row(t.aboutMihomo, info.mihomoVersion),
               _row(t.aboutAwg, info.awgVersion),
-              _row(t.aboutTrusttunnel, info.trusttunnelVersion),
               _row(t.aboutOlcrtc, info.olcrtcVersion),
             ],
           ),

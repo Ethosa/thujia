@@ -45,7 +45,6 @@ Get-Content (Join-Path $Root '.github\versions.env') | ForEach-Object {
 }
 $XrayVersion = $Versions['XRAY_VERSION']
 $MihomoVersion = $Versions['MIHOMO_VERSION']
-$TrustTunnelVersion = $Versions['TRUSTTUNNEL_VERSION']
 $WintunVersion = $Versions['WINTUN_VERSION']
 if (-not $WintunVersion) { throw 'WINTUN_VERSION missing in .github/versions.env' }
 $WintunZipUrl = "https://www.wintun.net/builds/wintun-$WintunVersion.zip"
@@ -326,34 +325,6 @@ if (Test-Path $mihomo) {
     Write-ExeVersion -ExePath $mihomo -VersionArgs @('-v')
 }
 
-$trusttunnel = Join-Path $BinDir 'trusttunnel.exe'
-$trustTunnelVersionFile = Join-Path $BinDir 'trusttunnel.version.txt'
-if (-not (Test-Path $trusttunnel) -or
-    -not (Test-PinnedVersion -VersionFile $trustTunnelVersionFile -Expected $TrustTunnelVersion)) {
-    Write-Host 'Downloading TrustTunnel CLI (windows-x86_64)...'
-    try {
-        $ttUrl = "https://github.com/TrustTunnel/TrustTunnelClient/releases/download/$TrustTunnelVersion/trusttunnel_client-$TrustTunnelVersion-windows-x86_64.zip"
-        $ttZip = Join-Path $env:TEMP 'trusttunnel_client-windows-x86_64.zip'
-        Invoke-WebRequest -Uri $ttUrl -OutFile $ttZip
-        Assert-FileSha256 -Path $ttZip -Expected $Versions['TRUSTTUNNEL_WINDOWS_SHA256']
-        $ttExtract = Join-Path $env:TEMP 'trusttunnel_client-extract'
-        if (Test-Path $ttExtract) { Remove-Item $ttExtract -Recurse -Force }
-        Expand-Archive -Path $ttZip -DestinationPath $ttExtract -Force
-        $ttExe = Get-ChildItem -Path $ttExtract -Recurse -Filter 'trusttunnel_client.exe' |
-            Select-Object -First 1
-        if (-not $ttExe) { throw 'trusttunnel_client.exe not in zip' }
-        Copy-Item $ttExe.FullName $trusttunnel -Force
-        $utf8 = New-Object System.Text.UTF8Encoding $false
-        [System.IO.File]::WriteAllText(
-            (Join-Path $BinDir 'trusttunnel.version.txt'),
-            ($TrustTunnelVersion + [Environment]::NewLine),
-            $utf8
-        )
-    } catch {
-        throw "trusttunnel.exe download failed: $($_.Exception.Message)"
-    }
-}
-
 $awgGo = Join-Path $BinDir 'amneziawg-go.exe'
 $awgSrc = Join-Path $Root 'tools\amneziawg-sidecar'
 $awgVersionFile = Join-Path $BinDir 'amneziawg-go.version.txt'
@@ -539,6 +510,10 @@ $built = Join-Path $AppDir 'build\windows\x64\runner\Release'
 if (-not (Test-Path (Join-Path $built 'thujia.exe'))) {
     throw "thujia.exe missing in $built"
 }
+# Sidecars removed from the manifest must not linger from an older build.
+foreach ($stale in @('trusttunnel.exe', 'trusttunnel.version.txt')) {
+    Remove-Item (Join-Path $built $stale) -Force -ErrorAction SilentlyContinue
+}
 
 function Optimize-WindowsAssets {
     param([Parameter(Mandatory = $true)][string]$ReleaseDir)
@@ -640,7 +615,7 @@ if (Test-Path (Join-Path $BinDir 'mihomo.exe')) {
     Copy-Sidecar -Name 'mihomo.version.txt' -DestDir $built | Out-Null
 }
 
-foreach ($sidecar in @('amneziawg-go.exe', 'awg.exe', 'trusttunnel.exe', 'olcrtc.exe', 'mieru.exe', 'qwdtt.exe', 'csqtt.exe', 'openflux.exe', 'thujia-adblock.exe')) {
+foreach ($sidecar in @('amneziawg-go.exe', 'awg.exe', 'olcrtc.exe', 'mieru.exe', 'qwdtt.exe', 'csqtt.exe', 'openflux.exe', 'thujia-adblock.exe')) {
     $exe = Join-Path $BinDir $sidecar
     if (-not (Test-Path $exe)) {
         if ($sidecar -eq 'awg.exe') { continue }  # optional amneziawg-windows CLI

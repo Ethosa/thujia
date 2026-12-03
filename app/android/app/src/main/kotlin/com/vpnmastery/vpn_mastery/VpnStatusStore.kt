@@ -33,7 +33,7 @@ object VpnStatusStore {
 
     /** Isolated VPN processes; :probe / :probeBox never own the tunnel. */
     private val tunnelProcesses = setOf(
-        ":xray", ":awg", ":tt", ":olcrtc", ":qwdtt", ":openflux", ":csqtt", ":mihomo",
+        ":xray", ":awg", ":olcrtc", ":qwdtt", ":openflux", ":csqtt", ":mihomo",
     )
 
     private fun tunnelAlive(context: Context): Boolean = runCatching {

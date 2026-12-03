@@ -4,10 +4,10 @@
 class BuildInfo {
   static const versionName = String.fromEnvironment(
     'THUJIA_VERSION',
-    defaultValue: '2.0.53',
+    defaultValue: '2.0.54',
   );
   static const versionCode = String.fromEnvironment(
     'THUJIA_VERSION_CODE',
-    defaultValue: '253',
+    defaultValue: '254',
   );
 }

@@ -69,7 +69,6 @@ val sidecarCores = mapOf(
     "csqtt" to "libcsqtt.so",
     "openflux" to "libopenflux.so",
     "mihomo" to "libmihomo.so",
-    "trusttunnel" to "libtrusttunnel_android.so",
 )
 thujiaAbis.forEach { abi ->
     val absent = sidecarCores.filter { (_, lib) ->

@@ -273,7 +273,6 @@ class MainActivity : FlutterFragmentActivity() {
                         if (coreId != "singbox" &&
                             coreId != "xray" &&
                             coreId != "amneziaWg" &&
-                            coreId != "trusttunnel" &&
                             coreId != "olcrtc" &&
                             coreId != "qwdtt" &&
                             coreId != "csqtt" &&
@@ -302,7 +301,7 @@ class MainActivity : FlutterFragmentActivity() {
                         )
                         val token = ++startToken
                         val startDelayMs = when (coreId) {
-                            "xray", "amneziaWg", "trusttunnel", "olcrtc",
+                            "xray", "amneziaWg", "olcrtc",
                             "qwdtt", "csqtt", "openflux", "mihomo",
                             -> 350L
                             else -> 150L
@@ -850,12 +849,6 @@ class MainActivity : FlutterFragmentActivity() {
         add("xray", "Xray", "libgojni.so", CoreVersions.XRAY, "xray_core_version")
         add("mihomo", "Mihomo", "libmihomo.so", CoreVersions.MIHOMO)
         add("awg", "AmneziaWG", "libam.so", CoreVersions.AMNEZIAWG)
-        add(
-            "trusttunnel",
-            "TrustTunnel",
-            "libtrusttunnel_android.so",
-            CoreVersions.TRUSTTUNNEL,
-        )
         add("olcrtc", "olcRTC", "olcrtc-gojni-arm64.so", CoreVersions.OLCRTC, "olcrtc_version", asset = true)
         add("qwdtt", "qWDTT", "libqwdtt.so", CoreVersions.QWDTT)
         add("csqtt", "CSQTT", "libcsqtt.so", CoreVersions.CSQTT)
@@ -889,7 +882,6 @@ class MainActivity : FlutterFragmentActivity() {
             "xrayVersion" to XrayVpnService.bundledXrayVersion(this),
             "mihomoVersion" to MihomoVpnService.BUNDLED_VERSION,
             "awgVersion" to AwgVpnService.BUNDLED_VERSION,
-            "trusttunnelVersion" to TrustTunnelVpnService.BUNDLED_VERSION,
             "olcrtcVersion" to OlcrtcVpnService.bundledVersion(this),
             "androidSdk" to Build.VERSION.SDK_INT,
             "androidRelease" to (Build.VERSION.RELEASE ?: "?"),
@@ -899,9 +891,9 @@ class MainActivity : FlutterFragmentActivity() {
                 .ifBlank { "unknown" },
             "abi" to (Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"),
             "abis" to Build.SUPPORTED_ABIS.joinToString(", "),
-            "cores" to "sing-box (+Mieru) · Xray · Mihomo · AWG · TrustTunnel · olcRTC · qWDTT · CSQTT",
+            "cores" to "sing-box (+Mieru +TrustTunnel) · Xray · Mihomo · AWG · olcRTC · qWDTT · CSQTT",
             "protocols" to "VLESS, VMess, Trojan, SS, HY2, WG, Naive, AnyTLS, TUIC, AWG, TrustTunnel, olcRTC, Mieru, qWDTT, CSQTT, MTProto",
-            "processes" to "main · :xray · :awg · :tt · :olcrtc · :qwdtt · :csqtt · :openflux · :mihomo · :probe · :probeBox",
+            "processes" to "main · :xray · :awg · :olcrtc · :qwdtt · :csqtt · :openflux · :mihomo · :probe · :probeBox",
             "flutterEmbedding" to "2",
         )
     }

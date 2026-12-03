@@ -133,10 +133,6 @@ object VpnCoreControl {
                 action = AwgVpnService.ACTION_START
                 putExtra(AwgVpnService.EXTRA_CONFIG, config)
             }
-            "trusttunnel" -> Intent(app, TrustTunnelVpnService::class.java).apply {
-                action = TrustTunnelVpnService.ACTION_START
-                putExtra(TrustTunnelVpnService.EXTRA_CONFIG, config)
-            }
             "olcrtc" -> Intent(app, OlcrtcVpnService::class.java).apply {
                 action = OlcrtcVpnService.ACTION_START
                 putExtra(OlcrtcVpnService.EXTRA_CONFIG, config)
@@ -194,9 +190,6 @@ object VpnCoreControl {
             "amneziaWg" -> Intent(app, AwgVpnService::class.java).apply {
                 action = AwgVpnService.ACTION_UPDATE_NOTIF
             }
-            "trusttunnel" -> Intent(app, TrustTunnelVpnService::class.java).apply {
-                action = TrustTunnelVpnService.ACTION_UPDATE_NOTIF
-            }
             "olcrtc" -> Intent(app, OlcrtcVpnService::class.java).apply {
                 action = OlcrtcVpnService.ACTION_UPDATE_NOTIF
             }
@@ -251,15 +244,6 @@ object VpnCoreControl {
         }
         if (keepCoreId != "amneziaWg") {
             stopIsolated(app, ":awg", AwgVpnService::class.java, AwgVpnService.ACTION_STOP, running)
-        }
-        if (keepCoreId != "trusttunnel") {
-            stopIsolated(
-                app,
-                ":tt",
-                TrustTunnelVpnService::class.java,
-                TrustTunnelVpnService.ACTION_STOP,
-                running,
-            )
         }
         if (keepCoreId != "olcrtc") {
             stopIsolated(

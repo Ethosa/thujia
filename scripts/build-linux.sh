@@ -204,28 +204,6 @@ if [[ ! -x "$mihomo_arch" ]]; then
   echo "$MIHOMO_VER" >"$BIN_DIR/mihomo-arch.version.txt"
 fi
 
-# --- TrustTunnel ---
-trusttunnel="$BIN_DIR/trusttunnel"
-if [[ -x "$trusttunnel" ]] &&
-  ! grep -qF "$TRUSTTUNNEL_VERSION" "$BIN_DIR/trusttunnel.version.txt" 2>/dev/null; then
-  rm -f "$trusttunnel" "$BIN_DIR/trusttunnel.version.txt"
-fi
-if [[ ! -x "$trusttunnel" ]]; then
-  echo "Downloading TrustTunnel $TRUSTTUNNEL_VERSION..."
-  tgz="$TMPDIR/trusttunnel-linux-x86_64.tar.gz"
-  curl -fsSL -o "$tgz" \
-    "https://github.com/TrustTunnel/TrustTunnelClient/releases/download/${TRUSTTUNNEL_VERSION}/trusttunnel_client-${TRUSTTUNNEL_VERSION}-linux-x86_64.tar.gz"
-  verify_sha256 "$tgz" "$TRUSTTUNNEL_LINUX_SHA256"
-  extract="$TMPDIR/trusttunnel-linux-extract"
-  rm -rf "$extract"
-  mkdir -p "$extract"
-  tar -xzf "$tgz" -C "$extract"
-  found="$(find "$extract" -name trusttunnel_client -type f | head -n1)"
-  [[ -n "$found" ]] || { echo "trusttunnel_client missing from archive" >&2; exit 1; }
-  cp "$found" "$trusttunnel"
-  chmod +x "$trusttunnel"
-  printf '%s\n' "$TRUSTTUNNEL_VERSION" >"$BIN_DIR/trusttunnel.version.txt"
-fi
 
 build_go_sidecar() {
   local name="$1"
@@ -367,13 +345,13 @@ for name in geoip.dat geosite.dat geoip-ru.srs geosite-ru-available-only-inside.
 done
 [[ "$geo_copied" -eq 4 ]] || { echo "Incomplete desktop geodata: $geo_copied/4" >&2; exit 1; }
 echo "Copied $geo_copied geodata file(s) next to thujia"
-for side in trusttunnel olcrtc mieru qwdtt csqtt openflux; do
+for side in olcrtc mieru qwdtt csqtt openflux; do
   if [[ -x "$BIN_DIR/$side" ]]; then
     cp -f "$BIN_DIR/$side" "$bundle/$side"
     chmod +x "$bundle/$side"
   fi
 done
-for v in sing-box.version.txt xray.version.txt mihomo.version.txt trusttunnel.version.txt olcrtc.version.txt mieru.version.txt qwdtt.version.txt csqtt.version.txt openflux.version.txt; do
+for v in sing-box.version.txt xray.version.txt mihomo.version.txt olcrtc.version.txt mieru.version.txt qwdtt.version.txt csqtt.version.txt openflux.version.txt; do
   [[ -f "$BIN_DIR/$v" ]] && cp -f "$BIN_DIR/$v" "$bundle/"
 done
 

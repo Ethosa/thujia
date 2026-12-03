@@ -80,7 +80,7 @@ Share links, sing-box JSON, Clash YAML and subscriptions all end up in the same 
 | SOCKS5, HTTP CONNECT | sing-box libbox | sing-box TUN | sing-box Packet Tunnel |
 | Naive, Hysteria2, WireGuard | sing-box libbox | sing-box TUN | sing-box Packet Tunnel |
 | Forced Mihomo (same protocols + HY2/TUIC/WG/AnyTLS, not Naive) | `:mihomo` + hev SOCKS | `mihomo` + sing-box TUN→SOCKS | appex stub until the xcframework is linked |
-| TrustTunnel (`tt://`) | native `:tt` | bundled `trusttunnel` sidecar | not bundled |
+| TrustTunnel (`tt://`) | sing-box-extended native | sing-box-extended native | not bundled |
 | AmneziaWG | isolated `:awg` | sing-box WireGuard (Amnezia junk dropped unless `amneziawg-go` sits next to the app) | appex stub until the xcframework is linked |
 | olcRTC | isolated `:olcrtc` | `olcrtc` SOCKS + sing-box TUN | appex stub until the xcframework is linked |
 | Mieru, qWDTT | isolated sidecars (experimental) | `mieru` / `qwdtt` SOCKS + sing-box TUN | appex stub until the xcframework is linked |
@@ -288,7 +288,7 @@ Bundled core matrix (pins checked against upstream on 2026-11-18):
 | sing-box | `v1.14.7` | Thujia XHTTP patch + REALITY `X25519MLKEM768` fix (current Xray REALITY servers reject ClientHellos without it) |
 | Xray-core / AndroidLibXrayLite | `v26.11.9` | Desktop and Android |
 | Mihomo | `v1.19.34` | Optional sidecar, forced manually |
-| TrustTunnel | desktop `v1.1.12`, Android `v1.0.1.3731-release` | Newer Android AARs are auth-only GitHub Packages; the arm64 `.so` comes from this public APK asset |
+| TrustTunnel | sing-box-extended `ec8956a` | Native outbound in the pinned extended fork; no separate client sidecar |
 | Mieru | `v3.39.0` | Vendored sidecar |
 | qWDTT | `v1.4.5` | Vendored sidecar |
 | olcRTC | `f3ad8fb` | Pinned commit; later commits only touch docs |
