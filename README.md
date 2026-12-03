@@ -1,408 +1,191 @@
 <p align="center">
-  <img src="app/assets/icon/thujia.png" width="120" alt="Thujia" />
+  <img src="app/assets/icon/thujia.png" width="112" alt="Thujia" />
 </p>
 
 <h1 align="center">Thujia</h1>
 
 <p align="center">
-  <b>One client, every protocol.</b><br />
-  A cross-platform, multi-core VPN client for Android, Windows, Linux, iOS and macOS.
+  <b>Один клиент для всех ваших VPN-подписок.</b><br />
+  Android · Windows · Linux
 </p>
 
 <p align="center">
-  <a href="https://github.com/Ethosa/thujia/releases"><img src="https://img.shields.io/github/v/release/Ethosa/thujia?include_prereleases&sort=semver" alt="Latest release" /></a>
-  <a href="https://github.com/Ethosa/thujia/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/Ethosa/thujia/release.yml?branch=main&label=build" alt="Build" /></a>
-  <img src="https://img.shields.io/badge/Flutter-3.44.1-02569B?logo=flutter&logoColor=white" alt="Flutter 3.44.1" />
-  <img src="https://img.shields.io/badge/Go-1.26.11-00ADD8?logo=go&logoColor=white" alt="Go 1.26.11" />
-  <img src="https://img.shields.io/badge/platforms-Android%20%7C%20Windows%20%7C%20Linux%20%7C%20iOS%20%7C%20macOS-5C2D91" alt="Platforms" />
+  <a href="https://github.com/Ethosa/thujia/releases/latest"><img src="https://img.shields.io/github/v/release/Ethosa/thujia?display_name=tag&sort=semver" alt="Последняя версия" /></a>
+  <img src="https://img.shields.io/badge/platforms-Android%20%7C%20Windows%20%7C%20Linux-5C2D91" alt="Платформы" />
+</p>
+
+<p align="center">
+  <a href="https://github.com/Ethosa/thujia/releases/latest"><b>Скачать последнюю версию →</b></a>
 </p>
 
 ---
 
-Thujia is a Flutter VPN client that aims to speak **every protocol lucx-ui can export**. Classic Xray links (VLESS / VMess / Trojan / Shadowsocks), sing-box natives (Hysteria2, Naive, WireGuard, SOCKS5, HTTP CONNECT) and the exotic stuff (Mieru, qWDTT, CSQTT, olcRTC, OpenFlux, TrustTunnel, AmneziaWG) are all first-class citizens: each link is handed to the core that implements it best instead of being squeezed into one runtime.
+**Thujia — это VPN-клиент, а не VPN-сервис.** У приложения нет своих серверов и аккаунтов. Оно подключается к серверам, которые добавили вы: по ссылке от вашего VPN-провайдера, из подписки или из QR-кода.
 
-Share links, sing-box JSON, Clash YAML and subscriptions all end up in the same server list, so you can mix providers freely.
+Если у вас уже есть подписка на VPN, Thujia соберёт все её серверы в один список, покажет пинг и поможет выбрать подходящий. Регистрация не нужна.
 
-> [!NOTE]
-> Thujia is a personal client, not a hosted VPN service. You bring your own server or subscription.
+## Что умеет
 
-## Contents
+- **Несколько подписок в одном месте.** Можно добавить несколько провайдеров и переключаться между ними.
+- **Понятный выбор сервера.** Список стран, пинг, протокол и автоматический выбор лучшего варианта.
+- **Умное подключение.** Приложение само выбирает сервер, если вы не хотите делать это вручную.
+- **Проверка соединения.** Показывает ваш новый IP, страну и DNS, чтобы вы убедились, что трафик действительно идёт через VPN.
+- **Обход для выбранных приложений.** Например, банк или домашний сервис можно пустить напрямую, а остальное — через VPN.
+- **Резервные копии.** Подписки и настройки можно сохранить в файл и восстановить на другом устройстве.
+- **Обновления из приложения.** Thujia сама проверяет новые версии, показывает список изменений и предлагает установку.
+- **Тёмная и светлая тема, русский и английский язык.**
 
-- [Why Thujia](#why-thujia)
-- [Quick start](#quick-start)
-- [Supported protocols and cores](#supported-protocols-and-cores)
-- [Import formats](#import-formats)
-- [Platform notes](#platform-notes)
-- [Build from source](#build-from-source)
-  - [Toolchain](#toolchain)
-  - [Android](#android)
-  - [Windows](#windows)
-  - [Linux](#linux)
-  - [iOS and macOS](#ios-and-macos)
-- [Pinned versions](#pinned-versions)
-- [CI and releases](#ci-and-releases)
-- [Configuration notes](#configuration-notes)
-- [Project layout](#project-layout)
-- [Troubleshooting](#troubleshooting)
-- [Contributing](#contributing)
-- [Out of scope](#out-of-scope)
-
-## Why Thujia
-
-- **Protocol coverage without compromises.** Xray handles what Xray does best, sing-box covers its native protocols, and isolated sidecars take care of the long tail. Nothing is forced through a single core.
-- **One import pipeline.** Share links, plain/base64 subscriptions, sing-box JSON and Clash YAML are parsed by the same code and validated against the real cores in CI.
-- **Five platforms, real TUN.** Android `VpnService`, Windows Wintun, Linux TUN, and Packet Tunnel extensions on iOS/macOS.
-- **Reproducible builds.** Every core is pinned in [`.github/versions.env`](.github/versions.env), downloaded assets are SHA-256 verified, and every sing-box patch must apply cleanly or the build fails.
-- **Escape hatches included.** Mihomo can be forced manually, Xray 26 edge cases are routed to a core that accepts them, and exotic cores are isolated from the UI where the platform allows it.
-
-## Quick start
-
-1. Grab the build for your platform from the [latest release](https://github.com/Ethosa/thujia/releases) (or build it yourself — see [Build from source](#build-from-source)).
-2. Install it and open the app.
-3. Add a subscription URL, paste a share link, or scan a QR code (Android) on the empty home screen.
-4. Pick a server, press **Connect**, and allow the VPN permission prompt.
-
-| Platform | What to download | First run |
-|----------|------------------|-----------|
-| Android | `thujia-<ver>-arm64-v8a.apk`, `-armeabi-v7a.apk` or `-universal.apk` | Allow install from unknown sources; accept the `VpnService` prompt |
-| Windows | `thujia-<ver>-windows-x64-setup.exe` or the portable `-windows-x64.zip` | Approve UAC — Wintun needs administrator rights |
-| Linux | `.deb`, `.pkg.tar.zst`, `.AppImage` or the portable bundle | `.deb` / `.pkg` set `cap_net_admin,cap_net_raw` on `sing-box` automatically; AppImage and portable need root or `setcap` |
-| iOS | `.ipa` (requires your own signing if the release is unsigned) | Allow the Packet Tunnel VPN profile |
-| macOS | `*-macos.zip` | Allow the Packet Tunnel VPN profile |
-
-## Supported protocols and cores
-
-**Auto** is the default: Thujia inspects the link and picks the core itself. Mihomo can also be selected manually for the protocols it supports.
-
-| Protocol / link | Android (Auto) | Windows / Linux | iOS / macOS |
-|-----------------|----------------|-----------------|-------------|
-| VLESS, VMess, Trojan, Shadowsocks | Xray + hev SOCKS | Xray + sing-box TUN→SOCKS | sing-box Packet Tunnel |
-| SOCKS5, HTTP CONNECT | sing-box libbox | sing-box TUN | sing-box Packet Tunnel |
-| Naive, Hysteria2, WireGuard | sing-box libbox | sing-box TUN | sing-box Packet Tunnel |
-| Forced Mihomo (same protocols + HY2/TUIC/WG/AnyTLS, not Naive) | `:mihomo` + hev SOCKS | `mihomo` + sing-box TUN→SOCKS | appex stub until the xcframework is linked |
-| TrustTunnel (`tt://`) | sing-box-extended native | sing-box-extended native | not bundled |
-| AmneziaWG | isolated `:awg` | sing-box WireGuard (Amnezia junk dropped unless `amneziawg-go` sits next to the app) | appex stub until the xcframework is linked |
-| olcRTC | isolated `:olcrtc` | `olcrtc` SOCKS + sing-box TUN | appex stub until the xcframework is linked |
-| Mieru, qWDTT | isolated sidecars (experimental) | `mieru` / `qwdtt` SOCKS + sing-box TUN | appex stub until the xcframework is linked |
-| CSQTT (`csqtt://`) | isolated `:csqtt` (experimental, PolyForm NC) | `csqtt` SOCKS `:10815` + sing-box TUN | appex stub until the xcframework is linked |
-| OpenFlux (`openflux://v1/`) | isolated `:openflux` (experimental, GPL-3.0) | `openflux` SOCKS `:10816` + sing-box TUN | appex stub until the xcframework is linked |
-| Panel `tun` / `tunnel` inbound | blocked — a server inbound, not a client link | blocked | blocked |
-
-Notes:
-
-- SOCKS5 and HTTP CONNECT profiles can also use the bundled Mihomo sidecar when Mihomo is selected manually.
-- SOCKS5 UDP relay is opt-in for share links (`?udp=1`) and follows the `udp` field in Clash subscriptions.
-- CSQTT and OpenFlux carry their upstream licenses (PolyForm NC and GPL-3.0 respectively); review them before redistributing.
-
-## Import formats
-
-### Share links
-
-| Kind | Schemes |
-|------|---------|
-| Classic | `vless://`, `vmess://`, `trojan://`, `ss://` |
-| sing-box natives | `hysteria2://` / `hy2://`, `naive+https://`, `naive+quic://`, `wireguard://` / `wg://`, `anytls://`, `tuic://` |
-| Proxies | `socks5://`, `socks5h://` (default port 1080, UDP with `?udp=1`), `http://` / `https://` (`?proxy=1` for an open proxy) |
-| Exotic | `mieru://` / `mierus://`, `awg://` / `amneziawg://`, `tt://`, `olcrtc://`, `csqtt://`, `qwdtt://` / `wdtt://`, `openflux://v1/` |
-
-### Subscriptions
-
-- Plain text or base64-encoded share-link lists.
-- sing-box JSON outbounds — SOCKS5 and HTTP CONNECT included.
-- Clash YAML proxies — SOCKS5 and HTTP CONNECT included.
-
-## Platform notes
-
-**Android.** The app is a thin Flutter UI on top of a local SOCKS listener. Most cores run in their own process (`:xray`, `:mihomo`, `:awg`, `:tt`, `:olcrtc`, `:qwdtt`, `:csqtt`, `:openflux`), so a core crash does not take the whole app down. TUN traffic is captured by `VpnService` and forwarded through that listener.
-
-**Windows.** TUN is system-wide and needs Wintun, which requires an elevated runner. The portable folder contains every sidecar plus `wintun.dll`, `libcronet.dll` and Xray geodata.
-
-**Linux.** `.deb` and Arch packages run `setcap cap_net_admin,cap_net_raw+eip` on `sing-box`. The AppImage has a read-only squashfs, so TUN without root requires extracting it and applying `setcap` manually.
-
-**iOS / macOS.** One Packet Tunnel appex per core keeps the same process-isolation model. Today only sing-box is wired to Libbox; the other extensions compile and report unavailable until their xcframework is linked.
-
-> [!NOTE]
-> APKs intentionally do **not** embed `geoip.dat` / `geosite.dat` (~90 MB). sing-box Russia routing uses small bundled `.srs` files. For Xray Russia / Iran / China, download the `.dat` files once in **Settings → GeoData** while on Wi-Fi.
-
-## Build from source
-
-### Toolchain
-
-| Tool | Pinned version | Used for |
-|------|----------------|----------|
-| Flutter | 3.44.1 | Android, Windows, Linux, iOS, macOS |
-| Go | 1.26.11 | sing-box / mihomo and all Go sidecars. **Go 1.27.2+ breaks `tfo-go`** — stay on the 1.26 line |
-| JDK | 17 | Gradle / Android builds |
-| Android SDK + NDK | NDK 28.2.13676358 (r28c) | Flutter 3.44's `flutter.ndkVersion` |
-| Rust / Cargo | 1.97.1 | CSQTT |
-| gomobile | v0.1.12 | `Libbox.xcframework` for Apple |
-| Visual Studio | 2019 / 2022 | **Desktop development with C++** and **C++ CMake tools** for the Windows runner |
-| Xcode | 16+ | iOS and macOS builds |
-
-Exact pins, SHA-256 hashes and CI tool versions live in [`.github/versions.env`](.github/versions.env). That file is the single source of truth; nothing else should hard-code a core version.
+## Установка
 
 ### Android
 
-Create a release keystore once per machine (optional — without it the APK is signed with the debug key):
+Скачайте APK со страницы [последнего релиза](https://github.com/Ethosa/thujia/releases/latest):
 
-```powershell
-.\scripts\create-release-keystore.bat
-```
+| Файл | Кому подойдёт |
+|------|----------------|
+| `thujia-<версия>-arm64-v8a.apk` | Большинству современных телефонов и планшетов. **Рекомендуется.** |
+| `thujia-<версия>-armeabi-v7a.apk` | Старым 32-битным устройствам. |
+| `thujia-<версия>-universal.apk` | Если не знаете, что выбрать. Файл больше, но подойдёт почти везде. |
 
-The `.bat` starts PowerShell with `Bypass` for this file only, so a restricted script policy will not block it. It writes `app/android/thujia-release.jks` and `app/android/key.properties` (both gitignored). Keep `key.properties` if you want to install future builds over the same APK.
+1. Откройте страницу релиза на телефоне и скачайте APK.
+2. Откройте скачанный файл. Android может спросить разрешение на установку из этого источника — разрешите его. Это обычное поведение для приложений не из Play Market.
+3. Установите Thujia и откройте её.
+4. Добавьте подписку и нажмите **«Подключить»**.
+5. Android попросит разрешение на VPN — разрешите.
 
-Build APKs:
-
-```bash
-bash scripts/build-apk.sh              # arm64-v8a (default)
-bash scripts/build-apk.sh arm          # armeabi-v7a
-bash scripts/build-apk.sh x64          # x86_64
-bash scripts/build-apk.sh universal    # arm + arm64 + x64
-bash scripts/build-apk.sh splits       # arm64 + arm
-bash scripts/build-apk.sh all          # arm64 + arm + universal
-```
-
-```powershell
-.\scripts\build-apk.ps1              # arm64-v8a (default)
-.\scripts\build-apk.ps1 arm
-.\scripts\build-apk.ps1 x64
-.\scripts\build-apk.ps1 universal
-.\scripts\build-apk.ps1 splits       # arm64 + arm
-.\scripts\build-apk.ps1 all          # arm64 + arm + x64 + universal
-```
-
-Output: `dist/<version>/thujia-<version>-<abi>.apk`.
-
-Fetch the Mihomo Android binary if `jniLibs/*/libmihomo.so` is missing:
-
-```powershell
-.\scripts\fetch-mihomo.ps1
-```
-
-```bash
-bash scripts/fetch-mihomo.sh
-```
-
-Mieru, qWDTT and the isolated olcRTC runtime are rebuilt from their pinned sources in CI. Locally, run `scripts/build-android-sidecars.ps1` and `core/scripts/build_libbox.ps1` before packaging a refreshed APK.
-
-Rebuild libbox only when you change `core/sing-box` — the prebuilt AAR lives at `app/android/app/libs/libbox.aar`.
+> Если вы устанавливали старую тестовую сборку, Android может отказаться ставить новую из-за другой подписи. Сохраните резервную копию, удалите старую версию и установите новую. Начиная с версии 2.0.55 обновления ставятся поверх без удаления.
 
 ### Windows
 
-The build needs an elevated Flutter runner so Wintun can create the TUN adapter.
+Скачайте один из файлов:
 
-```powershell
-.\scripts\build-windows.ps1
-```
+- `thujia-<версия>-windows-x64-setup.exe` — обычная установка. **Рекомендуется.**
+- `thujia-<версия>-windows-x64.zip` — портативная версия. Распакуйте в любую папку и запустите `thujia.exe`.
 
-Output:
-
-- `dist/<version>/thujia-<version>-windows-x64/` — portable folder (`thujia.exe`, every core sidecar, `wintun.dll`, `libcronet.dll`, Xray geodata). Copy it anywhere and run.
-- `dist/<version>/thujia-<version>-windows-x64-setup.exe` — single-file installer (default `Program Files\Thujia`, changeable in the wizard; Start Menu entry; Add/Remove Programs). If `ISCC.exe` is not installed, the Inno Setup compiler is fetched as a NuGet zip into `%LOCALAPPDATA%\ThujiaBuild\InnoSetup` on first pack.
-
-Useful flags:
-
-```powershell
-.\scripts\build-windows.ps1 -SkipInstaller   # portable folder only
-.\scripts\pack-windows.ps1                   # re-pack an existing folder without rebuilding
-```
-
-For day-to-day development, run from `app/`:
-
-```powershell
-flutter run -d windows
-```
-
-Place `sing-box.exe` and `wintun.dll` in `app/windows/bin/` first.
+При первом запуске Windows попросит права администратора — они нужны, чтобы создать виртуальный сетевой адаптер для VPN. SmartScreen может показать предупреждение. Скачивайте файлы только со страницы релизов Thujia.
 
 ### Linux
 
-Run on Linux or **Ubuntu WSL** (not the `docker-desktop` distro) with a **Linux** Flutter SDK, Go, `clang`, `cmake`, `ninja`, `libgtk-3-dev`, `dpkg-dev`, `zstd` and `squashfs-tools`.
+Выберите пакет под свою систему:
+
+- `.deb` — Ubuntu, Debian, Linux Mint и производные. **Самый простой вариант.**
+- `.pkg.tar.zst` — Arch Linux, Manjaro и производные.
+- `.AppImage` — подходит для большинства дистрибутивов, но может потребовать дополнительной настройки прав.
+- `.zip` — портативная версия.
 
 ```bash
-sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev golang-go dpkg-dev zstd squashfs-tools
+# Ubuntu / Debian
+sudo apt install ./thujia-<версия>-linux-amd64.deb
+
+# Arch / Manjaro
+sudo pacman -U thujia-<версия>-linux-amd64.pkg.tar.zst
+
+# AppImage
+chmod +x thujia-<версия>-linux-amd64.AppImage
+./thujia-<версия>-linux-amd64.AppImage
 ```
 
-From Windows (via WSL):
+Пакет `.deb` сам настраивает права, необходимые для VPN. Если AppImage не может поднять соединение, установите `.deb` — там всё уже готово.
 
-```powershell
-.\scripts\build-linux.ps1
-```
+### iPhone и Mac
 
-On Linux:
+Готовых сборок в автоматических релизах пока нет. В проекте есть поддержка iOS и macOS, но для установки нужна самостоятельная сборка и подпись Apple. Инструкция для разработчиков — в [DEVELOPING.md](DEVELOPING.md).
 
-```bash
-bash scripts/build-linux.sh
-```
+## Как добавить подписку
 
-Output:
+1. Откройте Thujia. На пустом экране вставьте ссылку на подписку в поле **«Ссылка на подписку»**.
+2. Нажмите **«Добавить подписку»**. Ссылку можно также получить у провайдера в виде QR-кода — нажмите **«Сканировать QR»**.
+3. Подождите, пока загрузятся серверы. Обычно это занимает несколько секунд.
+4. Выберите страну или конкретный сервер и нажмите **«Подключить»**.
 
-- `dist/<version>/thujia-<version>-linux-amd64/` — portable bundle (mihomo **compatible** build, `GOAMD64=v1`)
-- `dist/<version>/thujia-<version>-linux-amd64.deb` — Ubuntu / Debian
-- `dist/<version>/thujia-<version>-linux-amd64.pkg.tar.zst` — Arch (ships the default linux-amd64 mihomo when `mihomo-arch` is present)
-- `dist/<version>/thujia-<version>-linux-amd64.AppImage` — chmod +x and run; needs GTK 3 on the host
+Ссылку на подписку выдаёт ваш VPN-провайдер в личном кабинете. Thujia не продаёт доступ и не рекомендует конкретные сервисы.
 
-Install:
+## Как проверить, что всё работает
 
-```bash
-sudo dpkg -i thujia-<version>-linux-amd64.deb
-sudo pacman -U thujia-<version>-linux-amd64.pkg.tar.zst
-chmod +x thujia-<version>-linux-amd64.AppImage && ./thujia-<version>-linux-amd64.AppImage
-```
+1. Подключитесь к серверу.
+2. На главном экране нажмите **«Проверить соединение»** (или откройте **Настройки → Проверить соединение**).
+3. Посмотрите результат:
+   - **IP-адрес** должен отличаться от вашего обычного;
+   - **страна** должна совпадать со страной выбранного сервера;
+   - **DNS** должен быть не вашим домашним;
+   - предупреждений об утечках быть не должно.
 
-TUN without root still needs `setcap` on `sing-box`. The `.deb` and `.pkg` install scripts do this for you; the AppImage cannot, so extract it and apply `setcap` manually (or run as root).
+Если проверка показывает новый IP, страну сервера и DNS без предупреждений — VPN работает.
 
-### iOS and macOS
+## Обновления
 
-You need a Mac with Xcode 16+, Flutter, Go and gomobile. A working TUN also needs `Libbox.xcframework` built from `core/sing-box`.
+Откройте **Настройки → О приложении → Проверить обновления**. Если вышла новая версия, Thujia покажет список изменений, скачает нужный файл и передаст его системе:
 
-```bash
-bash scripts/ci/fetch-sing-box.sh
-bash scripts/build-apple.sh          # IPA + macOS .app zip
-bash scripts/build-apple.sh ios
-bash scripts/build-apple.sh macos
-```
+- **Android** — откроется установщик APK. Разрешите установку, если система спросит.
+- **Windows** — запустится установщик.
+- **Linux** — AppImage заменится на новый, для пакетов откроется файл.
 
-Packet Tunnel appexes (one Go runtime each, mirroring the Android process model):
+## Резервная копия
 
-```text
-com.vpnmastery.vpn_mastery.tunnel.{singbox,xray,mihomo,awg,trusttunnel,olcrtc,mieru,qwdtt,csqtt}
-```
+Сохранить данные можно двумя способами:
 
-Only **sing-box** is wired to Libbox today. The other extensions compile but report unavailable until their xcframework is linked.
+- На экране **«Подписки»** нажмите иконку **«Сохранить копию»**. Рядом находится кнопка **«Восстановить»**.
+- В **Настройках → Перед удалением приложения** выберите **«Экспортировать данные и убрать VPN-конфигурации»**.
 
-Apple Developer setup:
+> Файл резервной копии не зашифрован: в нём лежат ссылки на подписки, логины и пароли серверов. Не отправляйте его в общие чаты и удаляйте после использования.
 
-- App ID: `com.vpnmastery.vpn_mastery`
-- App Group: `group.com.vpnmastery.vpn_mastery`
-- Network Extension / Packet Tunnel enabled on the app and every appex
+## Если что-то не работает
 
-Without signing secrets the build produces an unsigned `.app` and an unsigned IPA zip.
+| Проблема | Что сделать |
+|----------|-------------|
+| Не подключается | Обновите подписку, попробуйте другой сервер или страну, проверьте интернет. На Android отключите экономию заряда для Thujia. |
+| Подключился, но сайты не открываются | Проверьте раздел **«Обход»**: возможно, нужное приложение исключено из VPN. Попробуйте другой сервер. На Windows запустите Thujia от администратора. На Linux установите `.deb`. |
+| Низкая скорость | Выберите сервер с меньшим пингом или другую страну. Пинг можно проверить на вкладке **«Пинг»**. |
+| Android не устанавливает обновление | Скорее всего, старая сборка подписана другим ключом. Сохраните резервную копию, удалите старую версию, установите новую и восстановите данные. |
+| Windows показывает предупреждение SmartScreen | Нажмите **«Подробнее» → «Выполнить в любом случае»**. Файл должен быть скачан только с GitHub-страницы Thujia. |
+| AppImage не поднимает VPN | Установите `.deb` — он настраивает права автоматически. |
+| QR-код не сканируется | Разрешите Thujia доступ к камере в настройках Android. |
+| Забыл ссылку на подписку | Посмотрите её в личном кабинете VPN-провайдера. Thujia не хранит данные для входа в кабинет. |
 
-## Pinned versions
+## Безопасность и приватность
 
-Bundled core matrix (pins checked against upstream on 2026-11-18):
+- Thujia не требует аккаунт и не имеет собственных серверов. Подписки и настройки хранятся на вашем устройстве.
+- Приложение не отправляет ваши подписки на серверы Thujia — у проекта таких серверов нет.
+- Резервные копии не шифруются. Храните их в надёжном месте.
+- VPN не делает вас анонимным сам по себе. Ваш VPN-провайдер видит ваш трафик так же, как обычный интернет-провайдер. Выбирайте провайдера, которому доверяете.
+- На Android можно включить **Always-on VPN** и **«Блокировать соединения без VPN»** в системных настройках — тогда трафик не уйдёт в обход при обрыве.
 
-| Component | Version | Notes |
-|-----------|---------|-------|
-| sing-box | `v1.14.7` | Thujia XHTTP patch + REALITY `X25519MLKEM768` fix (current Xray REALITY servers reject ClientHellos without it) |
-| Xray-core / AndroidLibXrayLite | `v26.11.9` | Desktop and Android |
-| Mihomo | `v1.19.34` | Optional sidecar, forced manually |
-| TrustTunnel | sing-box-extended `ec8956a` | Native outbound in the pinned extended fork; no separate client sidecar |
-| Mieru | `v3.39.0` | Vendored sidecar |
-| qWDTT | `v1.4.5` | Vendored sidecar |
-| olcRTC | `f3ad8fb` | Pinned commit; later commits only touch docs |
-| OpenFlux | `v0.17.1` | GPL-3.0, fetched at build time |
-| CSQTT | `2.1.9` | 2.5.0 changed the wire protocol and no longer talks to 2.1.x servers; upstream support has ended |
-| AmneziaWG Go | `v3.1.20261116` | Windows module `v3.1.20260814`, Android Maven adapter `2.3.7` |
+## Поддерживаемые протоколы
 
-Other build pins: Wintun `0.14.1`, AppImage runtime `20251108`, gomobile `v0.1.12`.
+Thujia понимает ссылки и подписки для популярных протоколов:
 
-Every downloaded asset is checked against its SHA-256 pin before use. Android/Dart version labels are generated from the same file by `py scripts/gen-core-versions.py` (CI runs it with `--check`).
+VLESS, VMess, Trojan, Shadowsocks, Hysteria2, TUIC, WireGuard, AmneziaWG, TrustTunnel, Mieru, qWDTT, CSQTT, OpenFlux, SOCKS5 и HTTP.
 
-## CI and releases
+Также можно импортировать подписки в форматах sing-box JSON и Clash YAML. Если ваш провайдер выдаёт ссылку вида `vless://`, `hysteria2://`, `tt://` или подписку в одном из этих форматов, скорее всего, Thujia её поймёт.
 
-### Continuous integration
+Подробная матрица протоколов и ядер — в [DEVELOPING.md](DEVELOPING.md).
 
-[`ci.yml`](.github/workflows/ci.yml) runs on every push to `main` / `core-*` and on pull requests:
+## Для разработчиков
 
-- **Analyze and test** — version-label check, `flutter analyze lib test --no-fatal-infos`, `flutter test`.
-- **Generated configs vs real cores** — builds the patched sing-box, fetches pinned Xray and Mihomo, then runs [`config_validation_test.dart`](app/test/config_validation_test.dart). It generates a config for every fixture link and feeds it to the real binaries: `sing-box check`, `xray run -test`, `mihomo -t`. Naive is skipped in CI because it needs `libcronet`.
-- **Android Kotlin compile** — fetches libbox + libXray AARs and runs `:app:compileDebugKotlin`.
+Сборка, архитектура, CI, точные версии ядер и правила контрибьюции описаны в [DEVELOPING.md](DEVELOPING.md). История экспериментов и полевые заметки — в [docs/METHODS_TRIED.md](docs/METHODS_TRIED.md).
 
-Run the config validation locally with your own subscription (never commit it), from `app/`:
+- [Issues](https://github.com/Ethosa/thujia/issues) — сообщения об ошибках и предложения.
+- [Releases](https://github.com/Ethosa/thujia/releases) — все версии и файлы.
 
-```bash
-SINGBOX_BIN=… XRAY_BIN=… MIHOMO_BIN=… SUB_FILE=sub.txt \
-  flutter test test/config_validation_test.dart
-```
+## Обратная связь
 
-### Build and release pipeline
+Если что-то сломалось, создайте [issue](https://github.com/Ethosa/thujia/issues). Пожалуйста, укажите:
 
-[`release.yml`](.github/workflows/release.yml) runs on every push to `main`, on `v*` tags, and on manual dispatch (`platforms`: all / android / linux / windows / apple).
+- версию Thujia (видна в **Настройки → О приложении**);
+- версию Android, Windows или Linux;
+- что вы делали и что пошло не так;
+- при необходимости — лог из **Настроек → Диагностика**.
 
-| Job | Runner | Artifacts |
-|-----|--------|-----------|
-| Android | `ubuntu-24.04` | `arm64-v8a.apk`, `armeabi-v7a.apk`; universal APK on release builds |
-| Linux | `ubuntu-24.04` | `.deb`, `.AppImage`, `.pkg.tar.zst`, portable `.zip` |
-| Windows | `windows-2022` | portable `.zip`, `-setup.exe` |
-| Apple | `macos-15` | `.ipa` (unsigned zip without certs), `*-macos.zip` — tags/manual only |
+Не публикуйте в issue ссылки на подписки, UUID и пароли серверов.
 
-Artifacts are kept on the workflow run for 30 days (Actions → run → Artifacts).
+---
 
-A GitHub Release is published when a commit **subject** contains `[release]` (the commit body is ignored), when a `v*` tag is pushed, or when a manual run has "publish release" enabled. The release body is generated from the commits since the previous `v*` tag, and the same build assets are uploaded together with `SHA256SUMS.txt`. Bump `version:` in [`app/pubspec.yaml`](app/pubspec.yaml) before a stable release; if the tag already exists, the workflow publishes a unique prerelease (`v<version>-<sha>`) instead of moving the old tag. Apple builds are never part of automatic `main` artifacts.
+## English (short)
 
-### OTA updates
+Thujia is a VPN client for Android, Windows, and Linux. It does not sell VPN access: you add your own subscription link, QR code, or configuration from your VPN provider. The app keeps multiple subscriptions in one list, pings servers, picks a suitable one, checks the live connection for IP/DNS leaks, and supports per-app bypass.
 
-Settings → About checks the latest stable release of
-[`Ethosa/thujia`](https://github.com/Ethosa/thujia/releases), picks the asset
-for the current platform/ABI, shows the release notes, downloads it, verifies
-`SHA256SUMS.txt`, and hands it to the platform installer. Android launches the
-APK installer; Windows launches the setup; Linux replaces the running AppImage
-or opens the downloaded package.
+- [Download the latest release](https://github.com/Ethosa/thujia/releases/latest)
+- [Developer guide](DEVELOPING.md)
+- [Report an issue](https://github.com/Ethosa/thujia/issues)
 
-Android only accepts an update signed with the same key as the installed app.
-Configure the `ANDROID_KEYSTORE_*` secrets for production releases. CI also
-caches the debug keystore as a fallback so consecutive debug builds remain
-upgradeable, but it is not a production signing identity.
-
-### Secrets (optional)
-
-Without these, Android builds use the debug keystore and Apple builds stay unsigned.
-
-**Android**
-
-- `ANDROID_KEYSTORE_BASE64` — `thujia-release.jks` as base64
-- `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_PASSWORD`, `ANDROID_KEY_ALIAS`
-
-**Apple**
-
-- `APPLE_CERTIFICATE_P12_BASE64`, `APPLE_CERTIFICATE_PASSWORD`
-- `APPLE_PROVISION_APP` and `APPLE_PROVISION_TUNNEL_*` — one mobileprovision per appex, base64
-- Optional notarization later: App Store Connect API key (`APPLE_API_KEY`, issuer, key id); not used by this workflow yet
-
-## Configuration notes
-
-- **sing-box outbounds are whitelisted.** Fields are emitted per outbound type in [`singbox_outbound.dart`](app/lib/features/vpn/singbox_outbound.dart). sing-box rejects unknown JSON fields, so share-link extras never reach the core.
-- **Xray 26 rules.** `allowInsecure` is gone: `pcs=` (`pinnedPeerCertSha256`) and `vcn=` pass through, but an insecure link without a pin is routed to sing-box or mihomo. VLESS without TLS/REALITY/encryption and Trojan without TLS are refused by Xray unless the server is a private IP, so those links go to sing-box. There are no `http`/`h2`/`quic` transports and no DoT DNS (`https://` is used).
-- **REALITY keys.** `pqv=` in 3x-ui links is the REALITY ML-DSA-65 key (`mldsa65Verify`), not VLESS Encryption.
-- **CSQTT is pinned on purpose.** Stay on 2.1.9; 2.5.0 changed the wire protocol and no longer talks to 2.1.x servers.
-
-## Project layout
-
-```text
-vpn_mastery/
-├─ app/                     Flutter client (android, ios, macos, windows, linux)
-│  ├─ lib/features/         dashboard, home, subscriptions, VPN, settings, desktop
-│  ├─ assets/geodata/       bundled .srs rulesets + manifest
-│  └─ test/                 unit tests + config validation against real cores
-├─ core/
-│  ├─ sing-box/             patched sing-box checkout (fetched by build scripts)
-│  ├─ patches/              Thujia patches applied on top of the pinned tag
-│  └─ scripts/              libbox helpers
-├─ third_party/             vendored sidecars (mieru, qwdtt, csqtt)
-├─ scripts/                 build, packaging, sidecar and CI helpers
-├─ installer/               Inno Setup template
-├─ docs/METHODS_TRIED.md    protocol research and field notes
-└─ .github/versions.env     single source of truth for every pinned version
-```
-
-## Troubleshooting
-
-| Problem | Fix |
-|---------|-----|
-| TUN adapter fails to start on Windows | Run elevated and approve UAC; make sure `wintun.dll` ships next to `thujia.exe` |
-| Linux connects but traffic does not flow | Apply `setcap cap_net_admin,cap_net_raw+eip` to `sing-box`, or run the AppImage / portable bundle as root |
-| A node works in another client but not here | Xray 26 refuses VLESS without TLS/REALITY/encryption and Trojan without TLS on public IPs; insecure links without pins are sent to sing-box/mihomo |
-| Xray Russia / Iran / China routing is missing | Download `geoip.dat` / `geosite.dat` in **Settings → GeoData** |
-| CSQTT server is unreachable | The server must speak 2.1.x; 2.5.0 changed the wire protocol |
-| Apple build: only sing-box connects | The other appexes are stubs until their `Libbox.xcframework` is linked |
-| Local build breaks after a Go upgrade | Use Go 1.26.11; 1.27.2+ breaks `tfo-go` in sing-box/mihomo |
-
-## Contributing
-
-Issues and PRs are welcome. Please keep `flutter analyze` and `flutter test` green, and update [`.github/versions.env`](.github/versions.env) whenever you bump a core.
-
-## Out of scope
-
-Play Store listing, accounts, a hosted VPN fleet.
+Thujia has no accounts and no servers of its own. Your subscriptions stay on your device. Backup files are not encrypted — keep them private.
