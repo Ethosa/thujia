@@ -168,7 +168,7 @@ chmod +x thujia-<версия>-linux-amd64.AppImage
 | **AmneziaWG** | `awg://…`, `amneziawg://…` | WireGuard с обфускацией. На Linux работает как обычный WireGuard, без Amnezia-обфускации. |
 | **AnyTLS** | `anytls://…` | Маскирует трафик под обычный TLS. |
 | **Naive** | `naive+https://…`, `naive+quic://…` | HTTP/2- или QUIC-прокси, похожий на обычный сайт. |
-| **TrustTunnel** | `tt://…` | Встроен в sing-box. На iOS и macOS не собран. |
+| **TrustTunnel** | `tt://…` | Встроен в форк sing-box-extended; отдельный клиент не нужен. На iOS и macOS не собран. |
 | **SOCKS5** | `socks5://…`, `socks5h://…` | Обычный SOCKS5-прокси. |
 | **HTTP / HTTPS** | `http://…`, `https://…` | HTTP CONNECT-прокси. Для открытого прокси добавьте `?proxy=1`. |
 
