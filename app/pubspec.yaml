@@ -1,7 +1,7 @@
 name: vpn_mastery
 description: Personal multi-protocol VPN client powered by sing-box libbox.
 publish_to: "none"
-version: 2.0.52+252
+version: 2.0.53+253
 
 environment:
   sdk: ^3.12.1

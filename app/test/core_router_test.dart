@@ -133,7 +133,7 @@ void main() {
     );
   });
 
-  test('auto resolves trusttunnel to embedded sing-box on mobile', () {
+  test('auto resolves trusttunnel to the bundled sidecar', () {
     final tt = _profile(
       ProxyProtocol.trusttunnel,
       outbound: {
@@ -147,7 +147,7 @@ void main() {
     );
     final r = CoreRouter.resolve(tt);
     expect(r.isOk, isTrue);
-    expect(r.core, VpnCoreId.singbox);
+    expect(r.core, VpnCoreId.trusttunnel);
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     try {
       expect(CoreRouter.resolve(tt).core, VpnCoreId.trusttunnel);
@@ -156,7 +156,7 @@ void main() {
     }
   });
 
-  test('singbox preference uses embedded trusttunnel on mobile', () {
+  test('singbox preference keeps trusttunnel on its sidecar', () {
     final tt = _profile(
       ProxyProtocol.trusttunnel,
       outbound: {
@@ -171,7 +171,7 @@ void main() {
       tt,
       preference: VpnCorePreference.singbox,
     );
-    expect(r.core, VpnCoreId.singbox);
+    expect(r.core, VpnCoreId.trusttunnel);
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     try {
       expect(
@@ -290,7 +290,7 @@ void main() {
     expect(r.errorKey, 'coreProtocolMismatch');
   });
 
-  test('mihomo preference uses embedded trusttunnel on mobile', () {
+  test('mihomo preference keeps trusttunnel on its sidecar', () {
     final tt = _profile(
       ProxyProtocol.trusttunnel,
       outbound: {
@@ -305,7 +305,7 @@ void main() {
       tt,
       preference: VpnCorePreference.mihomo,
     );
-    expect(r.core, VpnCoreId.singbox);
+    expect(r.core, VpnCoreId.trusttunnel);
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     try {
       expect(

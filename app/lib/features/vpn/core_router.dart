@@ -179,8 +179,9 @@ class CoreRouter {
   /// Auto: Xray+hev for protocols libXray can carry. No silent hop to
   /// sing-box on connect errors — the user picks Xray/sing-box/mihomo.
   /// sing-box for Naive/HY2/WG, and AWG on mobile. Desktop AWG → `:awg`.
-  /// TrustTunnel → `:tt`. olcRTC → `:olcrtc`. Mieru → embedded in sing-box
-  /// (desktop: `:mieru`). qWDTT → `:qwdtt`. CSQTT → `:csqtt`.
+  /// TrustTunnel → `:tt` (the native outbound is not in the pinned source).
+  /// olcRTC → `:olcrtc`. Mieru → embedded in sing-box (desktop: `:mieru`).
+  /// qWDTT → `:qwdtt`. CSQTT → `:csqtt`.
   /// OpenFlux → `:openflux`.
   /// MTProto → open Telegram. Panel tun/tunnel stay blocked.
   static VpnCoreId? autoCoreFor(Profile profile) {
@@ -193,7 +194,10 @@ class CoreRouter {
       return isDesktopHost ? VpnCoreId.amneziaWg : VpnCoreId.singbox;
     }
     if (protocol == ProxyProtocol.trusttunnel) {
-      return isDesktopHost ? VpnCoreId.trusttunnel : VpnCoreId.singbox;
+      // The pinned sing-box source has no TrustTunnel outbound (only the
+      // manually placed extended AAR does). Keep the bundled sidecar on every
+      // platform until that outbound is reproducible in CI.
+      return VpnCoreId.trusttunnel;
     }
     if (protocol == ProxyProtocol.olcrtc) return VpnCoreId.olcrtc;
     // Mieru is embedded in the Thujia sing-box fork on mobile. Desktop keeps
@@ -372,9 +376,7 @@ class CoreRouter {
       );
     }
     if (protocol == ProxyProtocol.trusttunnel) {
-      return CoreResolveResult.ok(
-        isDesktopHost ? VpnCoreId.trusttunnel : VpnCoreId.singbox,
-      );
+      return const CoreResolveResult.ok(VpnCoreId.trusttunnel);
     }
     if (protocol == ProxyProtocol.olcrtc) {
       return const CoreResolveResult.ok(VpnCoreId.olcrtc);
