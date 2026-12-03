@@ -3,7 +3,7 @@
 package com.vpnmastery.vpn_mastery
 
 object CoreVersions {
-    const val SINGBOX = "sing-box v1.14.7 (Thujia XHTTP + Mieru)"
+    const val SINGBOX = "sing-box extended-ec8956a (extended: XHTTP + Mieru + TrustTunnel)"
     const val XRAY = "v26.11.9"
     const val MIHOMO = "v1.19.34"
     const val MIERU = "v3.39.0"

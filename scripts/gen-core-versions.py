@@ -37,7 +37,7 @@ def load_env() -> dict[str, str]:
 
 def kotlin_source(env: dict[str, str]) -> str:
     fields = [
-        ("SINGBOX", f"sing-box {env['SINGBOX_VERSION']} (Thujia XHTTP + Mieru)"),
+        ("SINGBOX", f"sing-box {env['SINGBOX_VERSION']} (extended: XHTTP + Mieru + TrustTunnel)"),
         ("XRAY", env["LIBXRAY_VERSION"]),
         ("MIHOMO", env["MIHOMO_VERSION"]),
         ("MIERU", env["MIERU_VERSION"]),
@@ -63,7 +63,7 @@ def kotlin_source(env: dict[str, str]) -> str:
 def outputs(env: dict[str, str]) -> dict[Path, str]:
     return {
         KOTLIN_OUT: kotlin_source(env),
-        ASSETS / "libbox_version.txt": f"sing-box {env['SINGBOX_VERSION']} (Thujia XHTTP + Mieru)\n",
+        ASSETS / "libbox_version.txt": f"sing-box {env['SINGBOX_VERSION']} (extended: XHTTP + Mieru + TrustTunnel)\n",
         ASSETS / "xray_core_version.txt": f"{env['LIBXRAY_VERSION']}\n",
         ASSETS / "olcrtc_version.txt": f"{env['OLCRTC_SHA']}\n",
     }

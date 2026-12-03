@@ -301,9 +301,9 @@ void main() {
     expect(android.box.map((e) => e.protocol).toList(), [
       ProxyProtocol.hysteria2,
       ProxyProtocol.mieru,
+      ProxyProtocol.trusttunnel,
     ]);
     expect(android.socks.map((e) => e.protocol).toSet(), {
-      ProxyProtocol.trusttunnel,
       ProxyProtocol.olcrtc,
       ProxyProtocol.qwdtt,
       ProxyProtocol.csqtt,
@@ -327,7 +327,7 @@ void main() {
     }
     expect(desktop.awgNative.single.protocol, ProxyProtocol.awg);
     expect(
-      desktop.socks.map((e) => e.protocol).toSet(),
+      desktop.box.map((e) => e.protocol).toSet(),
       contains(ProxyProtocol.trusttunnel),
     );
     expect(

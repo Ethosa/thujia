@@ -359,8 +359,8 @@ class PingService {
     if (core == VpnCoreId.mihomo) return true;
     return switch (profile.protocol) {
       // Mieru is sidecar-only on desktop; on mobile libbox carries it
-      // natively. TrustTunnel uses the :tt sidecar on every platform until
-      // its outbound is in the pinned sing-box source.
+      // natively. TrustTunnel is embedded in the sing-box-extended fork on
+      // every platform; the old :tt sidecar is legacy.
       ProxyProtocol.mieru => core == VpnCoreId.mieru,
       ProxyProtocol.trusttunnel => core == VpnCoreId.trusttunnel,
       ProxyProtocol.qwdtt ||

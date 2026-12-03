@@ -133,7 +133,7 @@ void main() {
     );
   });
 
-  test('auto resolves trusttunnel to the bundled sidecar', () {
+  test('auto resolves trusttunnel to embedded sing-box', () {
     final tt = _profile(
       ProxyProtocol.trusttunnel,
       outbound: {
@@ -147,16 +147,16 @@ void main() {
     );
     final r = CoreRouter.resolve(tt);
     expect(r.isOk, isTrue);
-    expect(r.core, VpnCoreId.trusttunnel);
+    expect(r.core, VpnCoreId.singbox);
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     try {
-      expect(CoreRouter.resolve(tt).core, VpnCoreId.trusttunnel);
+      expect(CoreRouter.resolve(tt).core, VpnCoreId.singbox);
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }
   });
 
-  test('singbox preference keeps trusttunnel on its sidecar', () {
+  test('singbox preference uses embedded trusttunnel', () {
     final tt = _profile(
       ProxyProtocol.trusttunnel,
       outbound: {
@@ -171,12 +171,12 @@ void main() {
       tt,
       preference: VpnCorePreference.singbox,
     );
-    expect(r.core, VpnCoreId.trusttunnel);
+    expect(r.core, VpnCoreId.singbox);
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     try {
       expect(
         CoreRouter.resolve(tt, preference: VpnCorePreference.singbox).core,
-        VpnCoreId.trusttunnel,
+        VpnCoreId.singbox,
       );
     } finally {
       debugDefaultTargetPlatformOverride = null;
@@ -290,7 +290,7 @@ void main() {
     expect(r.errorKey, 'coreProtocolMismatch');
   });
 
-  test('mihomo preference keeps trusttunnel on its sidecar', () {
+  test('mihomo preference uses embedded trusttunnel', () {
     final tt = _profile(
       ProxyProtocol.trusttunnel,
       outbound: {
@@ -305,12 +305,12 @@ void main() {
       tt,
       preference: VpnCorePreference.mihomo,
     );
-    expect(r.core, VpnCoreId.trusttunnel);
+    expect(r.core, VpnCoreId.singbox);
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     try {
       expect(
         CoreRouter.resolve(tt, preference: VpnCorePreference.mihomo).core,
-        VpnCoreId.trusttunnel,
+        VpnCoreId.singbox,
       );
     } finally {
       debugDefaultTargetPlatformOverride = null;
