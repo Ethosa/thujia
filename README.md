@@ -152,7 +152,7 @@ chmod +x thujia-<версия>-linux-amd64.AppImage
 
 ## Поддерживаемые протоколы
 
-Все протоколы ниже работают на Android, Windows и Linux. Для iOS и macOS готовых сборок нет — нужна самостоятельная сборка.
+Протоколы ниже поддерживаются на Android, Windows и Linux (особенности — в колонке «Комментарий»). Для iOS и macOS готовых сборок нет — нужна самостоятельная сборка.
 
 ### Основные
 
@@ -165,7 +165,7 @@ chmod +x thujia-<версия>-linux-amd64.AppImage
 | **Hysteria2** | `hysteria2://…`, `hy2://…` | Быстрый UDP-протокол, хорошо работает на нестабильных сетях. |
 | **TUIC** | `tuic://…` | UDP-протокол на базе QUIC. |
 | **WireGuard** | `wireguard://…`, `wg://…` | Обычный WireGuard. |
-| **AmneziaWG** | `awg://…`, `amneziawg://…` | WireGuard с обфускацией для обхода блокировок. |
+| **AmneziaWG** | `awg://…`, `amneziawg://…` | WireGuard с обфускацией. На Linux работает как обычный WireGuard, без Amnezia-обфускации. |
 | **AnyTLS** | `anytls://…` | Маскирует трафик под обычный TLS. |
 | **Naive** | `naive+https://…`, `naive+quic://…` | HTTP/2- или QUIC-прокси, похожий на обычный сайт. |
 | **TrustTunnel** | `tt://…` | Встроен в sing-box. На iOS и macOS не собран. |
