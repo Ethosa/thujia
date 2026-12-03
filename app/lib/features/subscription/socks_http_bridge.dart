@@ -173,15 +173,15 @@ void _serve(
       out.add(line);
     }
     out.add('Connection: close');
-    u.socket.add(latin1.encode('${out.join('\r\n')}\r\n\r\n'));
-    if (rest.isNotEmpty) u.socket.add(rest);
+    _safeAdd(u.socket, latin1.encode('${out.join('\r\n')}\r\n\r\n'));
+    if (rest.isNotEmpty) _safeAdd(u.socket, rest);
   }
 
   sub = client.listen(
     (data) {
       final u = up;
       if (u != null) {
-        u.socket.add(data);
+        _safeAdd(u.socket, data);
         return;
       }
       head.addAll(data);
@@ -198,7 +198,8 @@ void _serve(
         (_) => sub.resume(),
         onError: (_) {
           if (!closed) {
-            client.add(
+            _safeAdd(
+              client,
               ascii.encode(
                 'HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n',
               ),
@@ -215,11 +216,19 @@ void _serve(
 }
 
 void _attach(_Upstream u, Socket client, void Function() close) {
-  if (u.leftover.isNotEmpty) client.add(u.leftover);
+  if (u.leftover.isNotEmpty) _safeAdd(client, u.leftover);
   u.sub
-    ..onData(client.add)
+    ..onData((data) => _safeAdd(client, data))
     ..onError((_) => close())
     ..onDone(close);
+}
+
+/// A peer reset can race any write; a dead loopback client must not become an
+/// unhandled SocketException in the app or in tests.
+void _safeAdd(Socket socket, List<int> data) {
+  try {
+    socket.add(data);
+  } catch (_) {}
 }
 
 /// SOCKS5 CONNECT; the returned subscription stays live so the caller can
