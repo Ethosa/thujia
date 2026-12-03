@@ -114,7 +114,8 @@ class SubscriptionRefreshPlan {
   bool get hasRemovals => removed.isNotEmpty;
 }
 
-extension SubRefreshIntervalX on SubRefreshInterval {  String get prefsValue => name;
+extension SubRefreshIntervalX on SubRefreshInterval {
+  String get prefsValue => name;
 
   Duration get duration => switch (this) {
     SubRefreshInterval.off => Duration.zero,
@@ -677,6 +678,7 @@ class AppState extends ChangeNotifier {
   /// Mbit/s from through-probe download (same inbound as ping).
   final Map<String, double?> speeds = {};
   bool measuringSpeed = false;
+  bool _selectedPingBusy = false;
 
   /// True only when the current batch actually measures download speed.
   /// Auto-ping never does: 100+ nodes × 1 MB every 30 s is 100+ MB per run.
@@ -1533,11 +1535,7 @@ class AppState extends ChangeNotifier {
     await _putPref(prefs, 'smartPreferWinner', smartPreferWinner);
     await _putPref(prefs, 'simpleSettings', simpleSettings);
     await _putPref(prefs, 'subRefreshInterval', subRefreshInterval.prefsValue);
-    await _putPref(
-      prefs,
-      'subRefreshAutoConfirm',
-      subRefreshAutoConfirm,
-    );
+    await _putPref(prefs, 'subRefreshAutoConfirm', subRefreshAutoConfirm);
     await _putPref(prefs, 'favoriteIds', favoriteIds.toList()..sort());
     await _putPref(prefs, 'smartStrictVerify', smartStrictVerify);
     await _putPref(
@@ -4864,6 +4862,16 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> _pingSelectedNode() async {
+    if (_selectedPingBusy) return;
+    _selectedPingBusy = true;
+    try {
+      await _pingSelectedNodeInner();
+    } finally {
+      _selectedPingBusy = false;
+    }
+  }
+
+  Future<void> _pingSelectedNodeInner() async {
     final profile = selectedProfile;
     if (profile == null) return;
     if (pinging || measuringSpeed) return;
@@ -4897,7 +4905,8 @@ class AppState extends ChangeNotifier {
             url: url,
             // Android excludes this app from the libbox VPN: the default
             // route would measure the bare network, so use the mixed inbound.
-            listenPort: !isDesktopHost &&
+            listenPort:
+                !isDesktopHost &&
                     !useAmneziaSidecar &&
                     activeCore == VpnCoreId.singbox
                 ? SingboxConfigBuilder.mixedListenPort
@@ -5130,6 +5139,18 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// Per-node action: use the live tunnel for the active server, otherwise
+  /// fall back to the same batch path (which labels TCP results explicitly).
+  Future<void> pingNode(Profile profile) async {
+    if (vpnStatus == VpnUiStatus.connected &&
+        pingMethod == PingMethod.through &&
+        profile.id == selectedProfileId) {
+      await _pingSelectedNode();
+      return;
+    }
+    await pingServers(candidates: [profile], interactive: true);
+  }
+
   Future<void> pingServers({
     bool onlyMissing = false,
     bool onlyStale = false,
@@ -5275,6 +5296,14 @@ class AppState extends ChangeNotifier {
         _batchMeasuresSpeed = false;
         _clearPingProgress();
         notifyListeners();
+        if (tcpOnly &&
+            interactive &&
+            vpnStatus == VpnUiStatus.connected &&
+            pingMethod == PingMethod.through) {
+          // The list just got TCP numbers; refresh the active server through
+          // the live tunnel so the header and its row show real latency.
+          unawaited(_pingSelectedNode());
+        }
         if (pingMethod == PingMethod.through && !tcpOnly) {
           unawaited(_bridge.probeStop());
         }

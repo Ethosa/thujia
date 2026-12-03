@@ -474,7 +474,8 @@ class _HomePaneState extends State<_HomePane> {
             onOpen: () => onOpen(const SubscriptionsPage()),
             onShare: () => showShareSubscriptionSheet(context, subscription),
             refreshing: state.isRefreshingSubscription(subscription.id),
-            onRefresh: !interactive || state.isRefreshingSubscription(subscription.id)
+            onRefresh:
+                !interactive || state.isRefreshingSubscription(subscription.id)
                 ? null
                 : () async {
                     try {
@@ -1453,10 +1454,7 @@ class _Hero extends StatelessWidget {
                 }
                 final country = app.exitCountryCode;
                 final countryName = country != null && country.isNotEmpty
-                    ? CountryCode.localizedName(
-                        country,
-                        russian: t.isRu,
-                      )
+                    ? CountryCode.localizedName(country, russian: t.isRu)
                     : null;
                 return Padding(
                   padding: const EdgeInsets.only(top: 4),
@@ -1473,8 +1471,8 @@ class _Hero extends StatelessWidget {
                           checking
                               ? t.exitIpChecking
                               : countryName == null
-                                  ? '${t.exitIp} $ip'
-                                  : '$countryName · ${t.exitIp} $ip',
+                              ? '${t.exitIp} $ip'
+                              : '$countryName · ${t.exitIp} $ip',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.labelSmall?.copyWith(
@@ -1723,28 +1721,37 @@ class _NodeRow extends StatelessWidget {
                 ],
                 // Fixed width keeps the latency column aligned like a table.
                 SizedBox(
-                  width: 62,
-                  child: Align(
-                    alignment: Alignment.centerRight,
-                    child: Tooltip(
-                      message: pingIsTcp
-                          ? (russian
-                                ? 'TCP до порта — не проверка VPN'
-                                : 'TCP to the port — not a VPN check')
-                          : '',
-                      child: pingPending
-                          ? const PingPendingMark()
-                          : Text(
-                              pingText,
-                              maxLines: 1,
-                              overflow: TextOverflow.clip,
-                              style: AppType.mono(
-                                size: 11.5,
-                                weight: FontWeight.w600,
-                                color: color,
-                              ),
-                            ),
-                    ),
+                  width: pingIsTcp ? 91 : 62,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      if (pingIsTcp && !pingPending) ...[
+                        _MonoTag(label: 'TCP', size: 8),
+                        const SizedBox(width: 4),
+                      ],
+                      Flexible(
+                        child: Tooltip(
+                          message: pingIsTcp
+                              ? (russian
+                                    ? 'TCP до порта — не проверка VPN'
+                                    : 'TCP to the port — not a VPN check')
+                              : '',
+                          child: pingPending
+                              ? const PingPendingMark()
+                              : Text(
+                                  pingText,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.clip,
+                                  textAlign: TextAlign.right,
+                                  style: AppType.mono(
+                                    size: 11.5,
+                                    weight: FontWeight.w600,
+                                    color: color,
+                                  ),
+                                ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
@@ -1807,6 +1814,7 @@ class _NodeGrid extends StatelessWidget {
               : null,
           priorityEligible: state.smartEligible(p),
           pingPending: state.pingPendingIds.contains(p.id),
+          pingIsTcp: state.isTcpDisplayPing(p.id),
           pingLabel: ping != null
               ? t.ms(ping)
               : state.isPingStale(p.id)
@@ -1845,6 +1853,7 @@ class _NodeGridCard extends StatelessWidget {
     this.priorityEligible = true,
     required this.pingLabel,
     this.pingPending = false,
+    this.pingIsTcp = false,
     required this.unnamedServer,
     this.russian = true,
     this.blocked = false,
@@ -1862,6 +1871,7 @@ class _NodeGridCard extends StatelessWidget {
   final bool priorityEligible;
   final String pingLabel;
   final bool pingPending;
+  final bool pingIsTcp;
   final String unnamedServer;
   final bool russian;
   final bool blocked;
@@ -1985,7 +1995,11 @@ class _NodeGridCard extends StatelessWidget {
                     const SizedBox(width: 4),
                     if (pingPending)
                       const PingPendingMark(size: 12)
-                    else
+                    else ...[
+                      if (pingIsTcp) ...[
+                        _MonoTag(label: 'TCP', size: 8),
+                        const SizedBox(width: 4),
+                      ],
                       Text(
                         pingLabel,
                         style: AppType.mono(
@@ -1994,6 +2008,7 @@ class _NodeGridCard extends StatelessWidget {
                           color: pingTint,
                         ),
                       ),
+                    ],
                   ],
                 ),
               ],

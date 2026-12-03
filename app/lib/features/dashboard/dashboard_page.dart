@@ -607,6 +607,8 @@ class _PingCard extends StatelessWidget {
         ? state.pingDoneCount
         : state.profiles.length - pending.length;
     final through = state.pingMethod == PingMethod.through;
+    final anyTcp = state.profiles.any((p) => state.isTcpDisplayPing(p.id));
+    final batchTcp = state.pinging ? state.pingViaTcp : anyTcp;
     final subtitle = state.pinging
         ? () {
             final total = state.pingTargetCount > 0
@@ -630,13 +632,18 @@ class _PingCard extends StatelessWidget {
         : hist.isEmpty
         ? null
         : t.dashPingAlive(fastest.length, measured.length);
-    final methodHint = through ? t.pingMethodThrough : t.dashPingDirect;
+    final methodHint = batchTcp
+        ? t.pingMethodTcp
+        : through
+        ? t.pingMethodThrough
+        : t.dashPingDirect;
     final showSlowHint =
         !state.pinging &&
         fastest.isNotEmpty &&
         fastest.first.$2 >= 1000 &&
         state.vpnStatus == VpnUiStatus.connected &&
-        through;
+        through &&
+        !batchTcp;
     final limit = isDesktopHost ? 6 : 4;
     final top = fastest.take(limit).toList();
 
@@ -701,6 +708,29 @@ class _PingCard extends StatelessWidget {
                   ),
                 ),
               ),
+            if (through && state.vpnStatus == VpnUiStatus.connected)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      Icons.info_outline_rounded,
+                      size: 14,
+                      color: scheme.statusWarn,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        t.pingConnectedTcpNote,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             AnimatedSize(
               duration: const Duration(milliseconds: 180),
               curve: Curves.easeOutCubic,
@@ -721,10 +751,7 @@ class _PingCard extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         if (hist.total > 0)
-                          PingHistogramChart(
-                            histogram: hist,
-                            labels: labels,
-                          ),
+                          PingHistogramChart(histogram: hist, labels: labels),
                         if (state.pinging && hist.isEmpty)
                           PingProgressBanner(
                             state: state,
@@ -747,6 +774,7 @@ class _PingCard extends StatelessWidget {
                               ms: row.$2,
                               t: t,
                               selected: row.$1.id == state.selectedProfileId,
+                              tcp: state.isTcpDisplayPing(row.$1.id),
                             ),
                         ],
                       ],
@@ -765,12 +793,14 @@ class _PingLeaderTile extends StatelessWidget {
     required this.ms,
     required this.t,
     required this.selected,
+    this.tcp = false,
   });
 
   final Profile profile;
   final int ms;
   final AppStrings t;
   final bool selected;
+  final bool tcp;
 
   @override
   Widget build(BuildContext context) {
@@ -793,6 +823,17 @@ class _PingLeaderTile extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
+          if (tcp) ...[
+            Text(
+              'TCP',
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 0.3,
+              ),
+            ),
+            const SizedBox(width: 4),
+          ],
           Text(
             t.ms(ms),
             style: theme.textTheme.bodyMedium?.copyWith(

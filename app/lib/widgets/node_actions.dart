@@ -120,8 +120,12 @@ List<_Item> _items(
     ),
     _Item(
       icon: Icons.speed_rounded,
-      label: t.pingThisNode,
-      onTap: () => state.pingServers(candidates: [profile], interactive: true),
+      label:
+          state.vpnStatus == VpnUiStatus.connected &&
+              profile.id != state.selectedProfileId
+          ? '${t.pingThisNode} · TCP'
+          : t.pingThisNode,
+      onTap: () => state.pingNode(profile),
     ),
     _Item(
       icon: Icons.network_ping_rounded,

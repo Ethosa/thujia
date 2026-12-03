@@ -64,8 +64,7 @@ class AppStrings {
       : 'Apply subscription changes without asking';
   String subscriptionRefreshProgress(String name) =>
       isRu ? 'Обновление «$name»…' : 'Updating “$name”…';
-  String subscriptionRefreshMore(int n) =>
-      isRu ? 'и ещё $n' : 'and $n more';
+  String subscriptionRefreshMore(int n) => isRu ? 'и ещё $n' : 'and $n more';
   String get delete => isRu ? 'Удалить' : 'Delete';
   String get rename => isRu ? 'Переименовать' : 'Rename';
   String get settings => isRu ? 'Настройки' : 'Settings';
@@ -1085,6 +1084,9 @@ class AppStrings {
     PingProgressPhase.finishing => isRu ? 'Завершение' : 'Finishing',
   };
   String get dashPingDirect => isRu ? 'До сервера' : 'To the server';
+  String get pingConnectedTcpNote => isRu
+      ? 'Пока VPN подключён, фоновый пинг списка идёт TCP до порта. Реальный пинг через туннель — у активного сервера.'
+      : 'While the VPN is on, background list pings use TCP to the port. The active server shows the real tunnel ping.';
   String get colType => isRu ? 'Тип' : 'Type';
   String get colRemarks => isRu ? 'Имя' : 'Remarks';
   String get colIndex => '#';
